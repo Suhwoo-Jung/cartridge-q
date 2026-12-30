@@ -114,7 +114,8 @@ export async function importSheet(rows, src = 'UW') {
   const sets = [];
   const made = new Set();
   let ord = [...S.ent.n.values()].reduce((m, x) => Math.max(m, x.ord || 0), 0);
-  let assigned = 0, memos = 0, results = 0, skipped = 0, excluded = 0;
+  let assigned = 0, memos = 0, results = 0, skipped = 0, excluded = 0, gaps = 0;
+  const stale = new Set();
   for (const r of rows) {
     const key = `${src}:${r.id}`;
     const old = S.ent.q.get(key) || {};
@@ -125,11 +126,24 @@ export async function importSheet(rows, src = 'UW') {
       excluded++;
       continue;
     }
-    const path = (r.path || []).map((x) => String(x || '').trim()).filter(Boolean);
+    const raw = (r.path || []).map((x) => String(x || '').trim());
+    while (raw.length && !raw[raw.length - 1]) raw.pop();
+    const gap = raw.some((x) => !x);
+    const path = raw.filter(Boolean);
     const special = !r.special || r.special === '-' ? '' : r.special === '2' ? '1' : r.special;
     const unsure = r.undecided || (r.green_cells || []).length ? 1 : 0;
-    const sh = `s${fnv(JSON.stringify([path, r.memo || '', special, unsure, r.correct || '', r.location || '']))}`;
+    const sh = `s${fnv(JSON.stringify([gap ? ['gap', ...raw] : path, r.memo || '', special, unsure, r.correct || '', r.location || '']))}`;
     if (old.sh === sh || (!old.sh && (old.node || old.memo))) { skipped++; continue; }
+    if (gap) {
+      // 윗단계가 빈 행: 목차에 넣지 않고 초안으로 둔다. 녹색(미확정)이면 불완전 분류로 표시한다.
+      const set = { sh, special, unsure, loc: r.location || '', so: Number(r.row) || 0, dp: raw, node: '', inc: unsure ? 1 : 0 };
+      if (r.memo && !old.memo) { set.memo = r.memo; memos++; }
+      sets.push(['q', key, set]);
+      if (old.node && /^ns/.test(old.node)) stale.add(old.node);
+      if (r.correct === '1' || r.correct === '0') { sets.push(['a', `as-${key}`, { q: key, ok: Number(r.correct), at: 0, src: 'sheet', del: 0 }]); results++; }
+      gaps++;
+      continue;
+    }
     let parent = '';
     path.forEach((name, d) => {
       const id = `ns${fnv(path.slice(0, d + 1).join('\u0001'))}`;
@@ -145,5 +159,16 @@ export async function importSheet(rows, src = 'UW') {
     if (r.correct === '1' || r.correct === '0') { sets.push(['a', `as-${key}`, { q: key, ok: Number(r.correct), at: 0, src: 'sheet', del: 0 }]); results++; }
   }
   for (let i = 0; i < sets.length; i += 500) await st.op(...sets.slice(i, i + 500));
-  return { rows: rows.length, skipped, assigned, memos, results, excluded };
+  // 예전 가져오기가 빈 단계를 붙여서 만든 섹션 중 이제 비어 있는 것은 지운다.
+  for (let id of stale) {
+    for (;;) {
+      const d = st.derive();
+      const n = S.ent.n.get(id);
+      if (!n || n.del || (d.byNode.get(id) || []).length || (d.kids.get(id) || []).length) break;
+      await st.op(['n', id, { del: 1 }]);
+      id = n.parent;
+      if (!id) break;
+    }
+  }
+  return { rows: rows.length, skipped, assigned, memos, results, excluded, gaps };
 }

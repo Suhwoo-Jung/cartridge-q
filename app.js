@@ -183,7 +183,9 @@ function renderSide() {
 
   if (U.mode === 'my') {
     const keys = allKeys();
-    rows.push(flat('미분류', d.un.filter(srcOk).length, { t: 'un' }));
+    rows.push(flat('미분류', d.un.filter((k) => srcOk(k) && !isInc(k)).length, { t: 'un' }));
+    const incN = d.un.filter((k) => srcOk(k) && isInc(k)).length;
+    if (incN) rows.push(flat('불완전 분류', incN, { t: 'inc' }));
     rows.push(flat('틀린 문제', keys.filter(isWrong).length, { t: 'wrong' }));
     rows.push(flat('별표 문제', keys.filter((k) => rec(k).star).length, { t: 'star' }));
     if (d.ex.length) rows.push(flat('제외한 문제', d.ex.filter(srcOk).length, { t: 'ex' }));
@@ -443,6 +445,7 @@ function groupsFor(ctx) {
   if (ctx.t === 'un') {
     const g = new Map();
     for (const k of d.un) {
+      if (isInc(k)) continue;
       const q = Q(k);
       const label = q.uw && q.uw.topic ? `UW Topic: ${q.uw.topic}` : `챕터: ${q.domain} › ${q.chapter}`;
       if (!g.has(label)) g.set(label, []);
@@ -462,6 +465,11 @@ function groupsFor(ctx) {
     return [...g.keys()].sort(natural).map((label) => ({ label, keys: sortUw(g.get(label)) }));
   }
   const all = [...S.questions.keys()];
+  if (ctx.t === 'inc') {
+    const g = new Map();
+    for (const k of d.un) { if (!isInc(k)) continue; const label = `불완전: ${rowNames(k).map((x) => x || '(미정)').join(' › ')}`; if (!g.has(label)) g.set(label, []); g.get(label).push(k); }
+    return [...g.keys()].sort(natural).map((label) => ({ label, keys: sortUw(g.get(label)) }));
+  }
   if (ctx.t === 'wrong') return [{ label: '', keys: sortUw(all.filter(isWrong)) }];
   if (ctx.t === 'ex') return [{ label: '', keys: sortUw(d.ex) }];
   if (ctx.t === 'star') return [{ label: '', keys: sortUw(all.filter((k) => rec(k).star)) }];
@@ -481,7 +489,7 @@ function ctxTitle(ctx) {
   if (ctx.t === 'sel') return U.sel.length ? '선택한 범위' : '범위를 선택하세요';
   if (ctx.t === 'uw') return ctx.path.join(' › ');
   if (ctx.t === 'search') return `검색: ${ctx.q}`;
-  return { un: '미분류', wrong: '틀린 문제', star: '별표 문제', ex: '제외한 문제' }[ctx.t] || '';
+  return { un: '미분류', inc: '불완전 분류', wrong: '틀린 문제', star: '별표 문제', ex: '제외한 문제' }[ctx.t] || '';
 }
 
 function passFilter(k) {
@@ -940,7 +948,7 @@ async function importSheetFile([file]) {
   const rows = JSON.parse(await file.text());
   if (!Array.isArray(rows) || !rows.length || !(rows[0].path || rows[0].reason !== undefined)) throw new Error('분류표 파일이 아닙니다.');
   const r = await importSheet(rows);
-  toast(`${r.rows}행 중 새로 적용 ${r.rows - r.skipped}행 (문제 배치 ${r.assigned}건, 메모 ${r.memos}건, 정오 ${r.results}건, 제외 ${r.excluded}건). 이미 넣은 ${r.skipped}행은 건너뛰었습니다.`, 9000);
+  toast(`${r.rows}행 중 새로 적용 ${r.rows - r.skipped}행 (문제 배치 ${r.assigned}건, 메모 ${r.memos}건, 정오 ${r.results}건, 제외 ${r.excluded}건). 이미 넣은 ${r.skipped}행은 건너뛰었습니다.${r.gaps ? ` 윗단계가 빈 ${r.gaps}행은 분류표에서 확인하세요.` : ''}`, 9000);
   render();
 }
 
@@ -1005,7 +1013,7 @@ async function makePacks(dest) {
 }
 
 // ---------- 분류표: 단행본 순서대로 한 줄에 한 문제, 분야와 Sub를 적으면 그 섹션으로 옮긴다 ----------
-const SH = { domain: '', unit: '', chapter: '', only: false, limit: 300 };
+const SH = { domain: '', unit: '', chapter: '', only: false, gapOnly: false, limit: 300 };
 const LEVELS = ['분야', 'Sub1', 'Sub2', 'Sub3', 'Sub4', 'Sub5'];
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
@@ -1062,6 +1070,25 @@ function fillUp(names) {
 }
 
 const SHS = { rows: new Set(), col: null };
+// 윗단계가 비어 있는 분류(예: Sub2만 있고 Sub1이 없음)는 목차에 넣을 수 없어 문제에 초안(dp)으로 적어 둔다.
+// inc = 사용자가 "아직 확정 못함"으로 표시한 것(녹색 영역). 그렇지 않은 초안은 입력 누락으로 보고 경고한다.
+const trimTail = (names) => { names = names.map((x) => String(x || '').trim()); while (names.length && !names[names.length - 1]) names.pop(); return names; };
+const hasGap = (names) => trimTail(names).some((x) => !x);
+function rowNames(k) { return nodeOf(k) ? st.nodePath(nodeOf(k)) : (Array.isArray(rec(k).dp) ? rec(k).dp : []); }
+function isDraft(k) { return !nodeOf(k) && Array.isArray(rec(k).dp) && rec(k).dp.some(Boolean); }
+function isInc(k) { return isDraft(k) && !!rec(k).inc; }
+async function putRow(k, names) {
+  names = trimTail(names);
+  if (hasGap(names)) { await st.op(['q', k, { dp: names, node: '' }]); return 'gap'; }
+  await applyPath([k], names);
+  if (rec(k).dp || rec(k).inc) await st.op(['q', k, { dp: null, inc: 0 }]);
+  return names.length ? 'ok' : 'empty';
+}
+async function setGreen(keys, on) {
+  const l = keys.filter(isDraft);
+  if (l.length) await st.op(...l.map((k) => ['q', k, { inc: on ? 1 : 0 }]));
+  return l.length;
+}
 
 function pathInputs(values, onDone, hl = () => false) {
   const inputs = LEVELS.map((label, i) => h('input', {
@@ -1115,27 +1142,29 @@ function bulkFill(col) {
   let close = () => {};
   const end = () => { close(); SHS.col = null; renderTop(); renderSide(); renderMain(); };
   const run = (fn) => act(async () => { const msg = await fn(); end(); if (msg) toast(msg, 6000); });
-  const namesOf = (k) => (nodeOf(k) ? st.nodePath(nodeOf(k)) : []);
+  const namesOf = (k) => rowNames(k);
+  const pad = (a, n) => [...a, ...Array(Math.max(0, n - a.length)).fill('')];
   let body;
   if (typeof col === 'number') {
     const all = nodesAtDepth(col).sort((a, b) => natural(a.path[col], b.path[col]) || natural(a.path.join(' '), b.path.join(' ')));
     const listEl = h('div', { class: 'pick-list' });
     const inp = h('input', { type: 'search', class: 'wide', placeholder: `${LEVELS[col]} 이름 찾기 또는 새 이름`, 'aria-label': `${LEVELS[col]} 이름`, oninput: () => draw() });
     const setNode = (n) => run(async () => {
-      for (const k of keys) await applyPath([k], [...n.path, ...namesOf(k).slice(col + 1)]);
+      for (const k of keys) await putRow(k, [...n.path, ...namesOf(k).slice(col + 1)]);
       return `${keys.length}줄의 ${LEVELS[col]}에 "${n.path[col]}"을(를) 넣었습니다.`;
     });
-    const setNew = (name) => run(async () => {
-      let skip = 0;
+    // fill = 이름 하나로 윗단계를 정할 수 있으면 채운다. 단독 입력은 이 칸만 바꾼다.
+    const setNew = (name, fill = true) => run(async () => {
+      let gap = 0;
       for (const k of keys) {
-        const old = namesOf(k);
-        const next = fillUp([...old.slice(0, col), ...Array(Math.max(0, col - old.length)).fill(''), name, ...old.slice(col + 1)]);
-        if (next.slice(0, col).some((x) => !x)) { skip++; continue; }
-        await applyPath([k], next);
+        const old = pad(namesOf(k), col + 1);
+        let next = [...old.slice(0, col), name, ...old.slice(col + 1)];
+        if (fill) next = fillUp(next);
+        if ((await putRow(k, next)) === 'gap') gap++;
       }
-      return `${keys.length - skip}줄에 "${name}"을(를) 넣었습니다.${skip ? ` 윗단계가 비어 있는 ${skip}줄은 건너뛰었습니다.` : ''}`;
+      return `${keys.length}줄의 ${LEVELS[col]}에 "${name}"을(를) 넣었습니다.${gap ? ` 윗단계가 비어 있는 줄이 ${gap}개 있습니다. 채우거나 "녹색 영역 만들기"로 표시하세요.` : ''}`;
     });
-    const clear = () => run(async () => { for (const k of keys) await applyPath([k], namesOf(k).slice(0, col)); return `${keys.length}줄의 ${LEVELS[col]}부터 아래를 비웠습니다.`; });
+    const clear = () => run(async () => { for (const k of keys) await putRow(k, namesOf(k).slice(0, col)); return `${keys.length}줄의 ${LEVELS[col]}부터 아래를 비웠습니다.`; });
     const draw = () => {
       const words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
       const hit = all.filter((n) => words.every((w) => n.path.join(' ').toLowerCase().includes(w))).slice(0, 400);
@@ -1147,7 +1176,8 @@ function bulkFill(col) {
     };
     draw();
     body = h('div', null, inp, listEl);
-    close = modal(`${keys.length}줄의 ${LEVELS[col]} 한 번에 넣기`, body, [h('button', { onclick: end }, '취소'), h('button', { onclick: clear }, '비우기')]);
+    close = modal(`${keys.length}줄의 ${LEVELS[col]} 한 번에 넣기`, body, [h('button', { onclick: end }, '취소'), h('button', { onclick: clear }, '비우기'),
+      h('button', { class: 'primary', title: '윗단계는 건드리지 않고 이 칸만 채웁니다', onclick: () => { const v = inp.value.trim(); if (!v) { toast('위 칸에 넣을 이름을 적은 뒤 누르세요.'); return; } setNew(v, false); } }, '단독 입력')]);
   } else {
     const opts = col === 'special' ? [['0', '0 (억지)'], ['0?', '0? (억지일 수도)'], ['1', '1 (궁금증 남음)'], ['', '비우기']] : [['1', '1 (맞음)'], ['0', '0 (틀림)'], ['', '비우기']];
     const put = (v) => run(async () => {
@@ -1165,12 +1195,20 @@ function bulkFill(col) {
   if (wrap) wrap.addEventListener('click', (ev) => { if (ev.target === wrap || ev.target.closest('.modal-head button')) { SHS.col = null; requestAnimationFrame(renderMain); } }, true);
 }
 
+function refreshWarn() {
+  const n = allKeys().filter((k) => isDraft(k) && !isInc(k)).length;
+  const el = $('#main .sh-warn span');
+  if (!!n !== !!el && !SH.gapOnly) { renderMain(); return; }
+  if (el && n) el.textContent = `⚠ 윗단계가 비어 있는 줄이 ${n}개 있습니다. 빈 칸을 채우거나, 아직 정하지 못한 것이면 녹색 영역으로 표시하세요.`;
+}
+
 function sheetView() {
   const keys = allKeys().sort(uwOrder);
   const opts = (level, pre) => [...new Set(keys.filter((k) => pre.every((v, i) => !v || uwPath(Q(k))[i + 1] === v)).map((k) => uwPath(Q(k))[level + 1]))].sort(natural);
   const pick = (label, field, list, reset) => h('label', { class: 'sh-pick' }, label, h('select', { 'aria-label': label, onchange: (ev) => { SH[field] = ev.target.value; reset.forEach((f) => { SH[f] = ''; }); SH.limit = 300; renderMain(); } },
     h('option', { value: '' }, '전체'), list.map((v) => h('option', { value: v, selected: SH[field] === v }, v))));
-  const scope = keys.filter((k) => { const p = uwPath(Q(k)); return (!SH.domain || p[1] === SH.domain) && (!SH.unit || p[2] === SH.unit) && (!SH.chapter || p[3] === SH.chapter) && (!SH.only || !nodeOf(k)) && !rec(k).ex; });
+  const scope = keys.filter((k) => { const p = uwPath(Q(k)); return (!SH.domain || p[1] === SH.domain) && (!SH.unit || p[2] === SH.unit) && (!SH.chapter || p[3] === SH.chapter) && (!SH.only || !nodeOf(k)) && (!SH.gapOnly || (isDraft(k) && !isInc(k))) && !rec(k).ex; });
+  const gaps = keys.filter((k) => isDraft(k) && !isInc(k));
   const done = keys.filter((k) => nodeOf(k)).length;
 
   // 위쪽: Q_ID로 바로 옮기기
@@ -1195,16 +1233,28 @@ function sheetView() {
     const q = Q(k), r = rec(k), p = uwPath(q);
     const ch = `${p[1]} › ${p[2].replace(/^\d+\.\s*/, '')} › ${p[3]}`;
     if (ch !== prevCh) { rows.push(h('div', { class: 'sh-group' }, ch)); prevCh = ch; prevPath = null; }
-    const mark = h('span', { class: 'sh-mark' }, nodeOf(k) ? '✓' : '');
     const on = SHS.rows.has(k);
-    const pi = pathInputs(nodeOf(k) ? st.nodePath(nodeOf(k)) : [], (names) => act(async () => {
-      const gap = names.findIndex((x) => !x);
-      if (gap >= 0 && names.slice(gap).some(Boolean)) { toast(`${LEVELS[gap]} 칸이 비어 있고, 아래 칸의 이름만으로는 윗단계를 하나로 정할 수 없습니다. ${LEVELS[gap]}을(를) 적어 주세요.`, 7000); return; }
-      await applyPath([k], names);
-      mark.textContent = nodeOf(k) ? '✓' : '';
-      row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
+    const mark = h('button', { class: 'sh-mark ghost', onclick: () => act(async () => {
+      if (!isDraft(k)) return;
+      await setGreen([k], !rec(k).inc);
+      toast(rec(k).inc ? '녹색 영역으로 표시했습니다. "불완전 분류"에 들어갑니다.' : '녹색 표시를 풀었습니다.');
+      paint(); renderSide(); refreshWarn();
+    }) });
+    const paint = () => {
+      const st0 = nodeOf(k) ? 'ok' : isInc(k) ? 'inc' : isDraft(k) ? 'gap' : '';
+      mark.textContent = { ok: '✓', inc: '●', gap: '⚠', '': '' }[st0];
+      mark.title = { ok: '분류됨', inc: '녹색 영역(아직 확정 못함). 누르면 풉니다.', gap: '윗단계가 비어 있습니다. 채우거나, 아직 못 정했으면 눌러서 녹색 영역으로 표시하세요.', '': '' }[st0];
+      row.dataset.st = st0;
+      const names = rowNames(k);
+      pi.inputs.forEach((x, i) => x.classList.toggle('miss', (st0 === 'gap' || st0 === 'inc') && !names[i] && names.slice(i + 1).some(Boolean)));
+    };
+    const pi = pathInputs(rowNames(k), (names) => act(async () => {
+      const r0 = await putRow(k, names);
+      row._path = rowNames(k).some(Boolean) ? rowNames(k) : null;
       pi.set(row._path || []);
-      renderTop(); renderSide();
+      paint();
+      if (r0 === 'gap') toast('윗단계가 비어 있습니다. 채우거나, 아직 정하지 못했으면 ⚠를 눌러 녹색 영역으로 표시하세요.', 7000);
+      renderTop(); renderSide(); refreshWarn();
     }), (i) => on && SHS.col === i);
     const la = lastAttempt(k);
     const okNow = la ? st.attemptOk(la, q) : null;
@@ -1213,7 +1263,7 @@ function sheetView() {
       h('button', { class: 'sh-no ghost', title: '이 문제 열기', 'aria-label': `${q.item}번 문제 열기`, onclick: open }, `${q.item}`),
       h('button', { class: 'sh-id ghost', title: '줄 고르기', 'aria-pressed': String(on), onclick: () => { SHS.rows.has(k) ? SHS.rows.delete(k) : SHS.rows.add(k); row.classList.toggle('sel', SHS.rows.has(k)); const c = $('#main .sh-selcount'); if (c) { c.textContent = SHS.rows.size ? `${SHS.rows.size}줄 고름 · 선택 해제` : ''; c.hidden = !SHS.rows.size; } } }, `${q.id}`),
       mark,
-      h('button', { class: 'sh-up ghost', title: '윗줄과 같은 분류', 'aria-label': '윗줄과 같은 분류', onclick: () => { const src = row.previousElementSibling && row.previousElementSibling._path; if (!src || !src[0]) { toast('윗줄에 분류가 없습니다.'); return; } pi.set(src); act(async () => { await applyPath([k], src); mark.textContent = '✓'; row._path = src; renderTop(); renderSide(); }); } }, '〃'),
+      h('button', { class: 'sh-up ghost', title: '윗줄과 같은 분류', 'aria-label': '윗줄과 같은 분류', onclick: () => { const src = row.previousElementSibling && row.previousElementSibling._path; if (!src || !src[0]) { toast('윗줄에 분류가 없습니다.'); return; } pi.set(src); act(async () => { await putRow(k, src); row._path = rowNames(k); pi.set(row._path); paint(); renderTop(); renderSide(); refreshWarn(); }); } }, '〃'),
       pi.box,
       h('select', { class: `sh-sel ${on && SHS.col === 'special' ? 'hl' : ''}`, 'aria-label': '특수', title: '특수: 0 억지, 0? 억지일 수도, 1 궁금증 남음', onchange: (ev) => act(() => st.op(['q', k, { special: ev.target.value }])) },
         [['', '특수'], ['0', '0'], ['0?', '0?'], ['1', '1']].map(([v, t]) => h('option', { value: v, selected: (r.special || '') === v }, t))),
@@ -1224,7 +1274,8 @@ function sheetView() {
         renderSide();
       }) }, [['', '정합'], ['1', '1'], ['0', '0']].map(([v, t]) => h('option', { value: v, selected: okNow == null ? v === '' : String(Number(okNow)) === v }, t))),
       memoCell(k));
-    row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
+    row._path = rowNames(k).some(Boolean) ? rowNames(k) : null;
+    paint();
     prevPath = row._path;
     rows.push(row);
   }
@@ -1241,7 +1292,12 @@ function sheetView() {
         h('label', { class: 'sh-pick' }, h('input', { type: 'checkbox', checked: SH.only, onchange: (ev) => { SH.only = ev.target.checked; renderMain(); } }), ' 미분류만'),
         h('span', { class: 'count' }, `${scope.length}문항`),
         h('button', { class: 'chip sh-selcount', hidden: !SHS.rows.size, onclick: () => { SHS.rows.clear(); renderMain(); } }, SHS.rows.size ? `${SHS.rows.size}줄 고름 · 선택 해제` : ''),
-        h('span', { class: 'hint' }, 'Q_ID를 눌러 줄을 고르고 열 제목을 누르면 한 번에 넣습니다.'))),
+        SHS.rows.size ? h('button', { class: 'chip green', onclick: () => act(async () => { const n = await setGreen([...SHS.rows], true); toast(n ? `${n}줄을 녹색 영역으로 표시했습니다.` : '고른 줄 중 윗단계가 빈 줄이 없습니다.'); renderSide(); renderMain(); }) }, '고른 줄 녹색 영역 만들기') : null,
+        h('span', { class: 'hint' }, 'Q_ID를 눌러 줄을 고르고 열 제목을 누르면 한 번에 넣습니다.')),
+      gaps.length || SH.gapOnly ? h('div', { class: 'sh-warn', role: 'alert' },
+        h('span', null, gaps.length ? `⚠ 윗단계가 비어 있는 줄이 ${gaps.length}개 있습니다. 빈 칸을 채우거나, 아직 정하지 못한 것이면 녹색 영역으로 표시하세요.` : '윗단계가 빈 줄을 모두 처리했습니다.'),
+        h('button', { class: 'chip', onclick: () => { SH.gapOnly = !SH.gapOnly; if (SH.gapOnly) { SH.domain = SH.unit = SH.chapter = ''; SH.only = false; } renderMain(); } }, SH.gapOnly ? '전체 보기' : '이 줄들만 보기'),
+        gaps.length ? h('button', { class: 'chip green', onclick: () => act(async () => { if (!(await ask('녹색 영역 만들기', `윗단계가 빈 ${gaps.length}줄을 모두 "아직 확정 못함"으로 표시할까요? 실수로 비운 줄이 섞여 있지 않은지 먼저 확인하세요.`, '모두 표시'))) return; await setGreen(gaps, true); renderSide(); renderMain(); }) }, '모두 녹색 영역 만들기') : null) : null),
     h('div', { class: 'sh-body' },
       h('div', { class: 'sh-row sh-headrow' }, h('span', { class: 'sh-no' }, 'No.'), h('span', { class: 'sh-id' }, 'Q_ID'), h('span', { class: 'sh-mark' }), h('span', { class: 'sh-up' }),
         h('span', { class: 'sh-path' }, LEVELS.map((l, i) => h('button', { class: 'sh-in sh-hbtn', title: `고른 줄의 ${l} 한 번에 넣기`, onclick: () => bulkFill(i) }, l))), h('button', { class: 'sh-sel sh-hbtn', onclick: () => bulkFill('special') }, '특수'), h('button', { class: 'sh-sel sh-hbtn', onclick: () => bulkFill('ok') }, '정합'), h('span', { class: 'sh-memo' }, 'Memo')),
