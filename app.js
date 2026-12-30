@@ -950,6 +950,7 @@ function drawFolder() {
     h('div', { class: 'btns' },
       h('button', { onclick: () => { names.forEach((u) => chosen.add(u)); drawFolder(); } }, '모두 선택'),
       h('button', { class: 'primary', onclick: () => act(() => makePacks('drive')) }, '드라이브에 올리기'),
+      h('button', { onclick: () => act(() => makePacks('here')) }, '이 기기에 바로 넣기'),
       h('button', { onclick: () => act(() => makePacks('file')) }, '파일로 저장')));
 }
 async function makePacks(dest) {
@@ -975,11 +976,14 @@ async function makePacks(dest) {
         const old = existing.find((f) => f.name === p.name);
         toast(`${p.name} 올리는 중 (${fmtBytes(blob.size)})`, 0);
         await drive.upload(p.name, blob, fid, old && old.id);
+      } else if (dest === 'here') {
+        await st.importPack(await blob.arrayBuffer(), (x, y) => toast(`${p.name} 넣는 중 (${x}/${y})`, 0));
       } else await saveFile(blob, p.name);
       made++;
     }
   }
-  toast(`묶음 ${made}개를 ${dest === 'drive' ? '드라이브에 올렸습니다' : '저장했습니다'}.${lost ? ` 폴더에 없는 이미지 ${lost}개는 빠졌습니다.` : ''}`, 10000);
+  if (dest === 'here') render();
+  toast(`묶음 ${made}개를 ${dest === 'drive' ? '드라이브에 올렸습니다' : dest === 'here' ? '이 기기에 넣었습니다' : '저장했습니다'}.${lost ? ` 폴더에 없는 이미지 ${lost}개는 빠졌습니다.` : ''}`, 10000);
 }
 
 // ---------- 시작 ----------
