@@ -246,6 +246,27 @@ export async function importPack(buf, onProgress) {
   return { questions: pack.header.questions.length, files: pack.files.length, name: pack.header.name };
 }
 
+// 이미지 없이 문제 목록만 넣는다. 이미 묶음으로 받은 문제는 그대로 둔다.
+export async function importIndex(questions, src = 'UW') {
+  let added = 0;
+  const list = questions.filter((q) => q && q.id != null && !(S.questions.get(`${src}:${q.id}`) || {}).pack);
+  for (let i = 0; i < list.length; i += 400) {
+    const tx = db.transaction('q', 'readwrite');
+    for (const q of list.slice(i, i + 400)) {
+      const rec = { ...q, src, key: `${src}:${q.id}`, pack: '' };
+      tx.objectStore('q').put(rec);
+      if (!S.questions.has(rec.key)) added++;
+      S.questions.set(rec.key, rec);
+    }
+    await done(tx);
+  }
+  D.dirty = true;
+  return { total: questions.length, added };
+}
+export function indexQuestions(src = 'UW') {
+  return [...S.questions.values()].filter((q) => q.src === src).map(({ key, pack, src: _s, ...q }) => q);
+}
+
 export async function getImg(src, path) {
   const buf = await req(db.transaction('img').objectStore('img').get(`${src}:${path}`));
   return buf ? new Blob([buf], { type: 'image/webp' }) : null;

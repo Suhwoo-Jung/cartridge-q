@@ -34,6 +34,23 @@ export async function syncNow(say = () => {}) {
     await st.setMeta('sentSeq', upTo);
   }
 
+  // 전체 문제 목록(이미지 없음): 한 기기에서 올리면 다른 기기가 받는다.
+  const idxName = 'index-UW.json';
+  const idxFile = files.find((f) => f.name === idxName);
+  if (S.meta.indexDirty) {
+    say('문제 목록 보내는 중');
+    await drive.upload(idxName, jsonBlob({ v: 1, src: 'UW', questions: st.indexQuestions('UW') }), fid, idxFile && idxFile.id);
+    await st.setMeta('indexDirty', 0);
+    const again = (await drive.list(fid)).find((f) => f.name === idxName);
+    if (again) { seen[idxName] = again.md5Checksum; await st.setMeta('seen', seen); }
+  } else if (idxFile && seen[idxName] !== idxFile.md5Checksum) {
+    say('문제 목록 받는 중');
+    const data = dec(await drive.download(idxFile.id));
+    await st.importIndex(data.questions || [], data.src || 'UW');
+    seen[idxName] = idxFile.md5Checksum;
+    await st.setMeta('seen', seen);
+  }
+
   // 메모에 붙인 사진
   const D = st.derive();
   const local = new Set(await st.blobKeys());

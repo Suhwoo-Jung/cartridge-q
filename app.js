@@ -6,7 +6,7 @@ import { buildPack, planPacks } from './pack.js';
 import { CONFIG } from './config.js';
 import { $, h, toast, toastOff, modal, ask, askText, sheet, fmtBytes, fmtDate, saveFile } from './ui.js';
 import { Tool, setTool, attachInk, undoInk, refreshInk } from './ink.js';
-import { richEditor, memoToHtml, memoToText, joinMemo, hydrate } from './editor.js';
+import { isRich, richEditor, memoToHtml, memoToText, joinMemo, hydrate } from './editor.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const SOURCES = ['UW', 'Amboss', 'CMS', 'NBME'];
@@ -102,6 +102,7 @@ function renderTop() {
       h('button', { class: 'tool', title: '마지막 표시 되돌리기', 'aria-label': '마지막 표시 되돌리기', onclick: () => act(async () => { if (!(await undoInk())) toast('되돌릴 표시가 없습니다.'); renderTop(); }) }, '↶'),
       h('button', { class: `tool ${Tool.finger ? 'on' : ''}`, title: '손가락으로도 그리기', 'aria-pressed': Tool.finger ? 'true' : 'false', onclick: () => { Tool.finger = !Tool.finger; renderTop(); } }, '손가락')),
     h('span', { class: 'status', id: 'status' }, status),
+    h('button', { class: U.view === 'sheet' ? 'primary' : '', onclick: () => act(async () => { await leaveField(); U.view = U.view === 'sheet' ? 'list' : 'sheet'; go('main'); render(); }) }, U.view === 'sheet' ? '분류표 닫기' : '분류표'),
     h('button', { class: U.view === 'settings' ? 'primary' : '', onclick: () => act(async () => { await leaveField(); U.view = U.view === 'settings' ? 'list' : 'settings'; go('main'); render(); }) }, U.view === 'settings' ? '설정 닫기' : '동기화·설정'));
 }
 
@@ -114,14 +115,14 @@ function renderTabs() {
 function setCtx(ctx, book = false) {
   act(async () => {
     await leaveField();
-    U.ctx = ctx; U.view = 'list'; U.pick = null; U.filter = 'all'; U.book = book;
+    U.ctx = ctx; U.view = 'list'; U.cap = 200; U.pick = null; U.filter = 'all'; U.book = book;
     U.quick = ctx.t === 'uw';
     $('#body').classList.remove('side-open');
     go('main');
     renderSide(); renderMain();
   });
 }
-const ctxIs = (c) => JSON.stringify(U.ctx) === JSON.stringify(c) && U.view !== 'settings';
+const ctxIs = (c) => JSON.stringify(U.ctx) === JSON.stringify(c) && U.view === 'list';
 
 function subtreeIds(id, out = []) { out.push(id); for (const k of D().kids.get(id) || []) subtreeIds(k.id, out); return out; }
 function ancestors(id) { const out = []; let x = S.ent.n.get(id); while (x && x.parent) { out.push(x.parent); x = S.ent.n.get(x.parent); } return out; }
@@ -534,7 +535,7 @@ function imgWrap(q, im, alt, urls, lazy) {
   const img = h('img', { alt, class: 'shot' });
   const wrap = h('div', { class: 'shotwrap', style: `width:min(100%, ${im.w}px); aspect-ratio:${im.w} / ${im.h}` }, img);
   const load = () => st.getImg(q.src, im.src).then((blob) => {
-    if (!blob) { wrap.replaceWith(h('p', { class: 'hint missing' }, `이미지가 기기에 없습니다: ${im.src}`)); return; }
+    if (!blob) { wrap.replaceWith(h('p', { class: 'hint missing' }, '이 문제의 이미지는 아직 이 기기에 없습니다. 설정에서 이 단원의 이미지 묶음을 받으세요.')); return; }
     const u = URL.createObjectURL(blob);
     urls.push(u);
     img.src = u;
@@ -584,7 +585,9 @@ function renderMain() {
   U.urls = [];
   if (io) io.disconnect();
   const box = $('#main');
+  document.body.classList.toggle('sheet-on', U.view === 'sheet');
   if (U.view === 'settings') { box.replaceChildren(settingsView()); return; }
+  if (U.view === 'sheet') { const y = box.querySelector('.sh-body')?.scrollTop || 0; box.replaceChildren(sheetView()); const b = box.querySelector('.sh-body'); if (b) b.scrollTop = y; return; }
   io = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && e.target._load) { const f = e.target._load; e.target._load = null; io.unobserve(e.target); f(); } }, { root: box, rootMargin: '900px 0px' });
 
   const groups = groupsFor(U.ctx).map((g) => ({ ...g, keys: g.keys.filter(passFilter) })).filter((g) => g.keys.length);
@@ -612,12 +615,15 @@ function renderMain() {
 
   const body = h('div', { class: U.book ? 'book' : 'list' });
   let n = 0;
+  const cap = U.cap || 200;
   for (const g of groups) {
+    if (n >= cap) break;
     if (g.label) {
       body.append(h('div', { class: 'group' }, h('span', null, g.label, h('span', { class: 'count' }, ` ${g.keys.length}`)),
         picking ? h('button', { class: 'ghost', onclick: () => { const all = g.keys.every((k) => U.pick.has(k)); g.keys.forEach((k) => (all ? U.pick.delete(k) : U.pick.add(k))); renderMain(); } }, '묶음 선택') : null));
     }
     for (const k of g.keys) {
+      if (n >= cap) break;
       n++;
       if (U.book) { body.append(card(k, n)); continue; }
       const q = Q(k), r = rec(k);
@@ -634,6 +640,7 @@ function renderMain() {
     body.append(h('p', { class: 'hint pad' }, !S.questions.size ? '아직 받은 문제가 없습니다. 오른쪽 위 "동기화·설정"에서 이미지 묶음을 받으세요.'
       : isSel && !U.sel.length ? '왼쪽 목차에서 섹션을 길게 누르면 그 아래 전체가 선택되어 여기에 문제가 이어서 나옵니다. 하위가 없는 섹션은 짧게 눌러도 됩니다.' : '여기에 해당하는 문제가 없습니다.'));
   }
+  if (U.list.length > cap) body.append(h('button', { class: 'more', onclick: () => { const y = box.scrollTop; U.cap = cap + 200; renderMain(); box.scrollTop = y; } }, `다음 200문항 더 보기 (남은 ${U.list.length - cap}문항)`));
   box.replaceChildren(head, body);
 }
 
@@ -948,6 +955,8 @@ async function folderChosen(files) {
   const units = new Map();
   for (const q of data.questions) { const u = q.unit.replace(/^\d+\.\s*/, '').replace(/\s*system$/i, ''); if (!units.has(u)) units.set(u, []); units.get(u).push(q); }
   folderState = { map, units, chosen: new Set() };
+  const r = await st.importIndex(data.questions, 'UW');
+  if (r.added) { await st.setMeta('indexDirty', 1); toast(`전체 문제 목록 ${r.total}개를 넣었습니다. "지금 동기화"를 누르면 다른 기기에도 갑니다.`, 8000); renderTop(); renderSide(); }
   drawFolder();
 }
 function drawFolder() {
@@ -993,6 +1002,144 @@ async function makePacks(dest) {
   }
   if (dest === 'here') render();
   toast(`묶음 ${made}개를 ${dest === 'drive' ? '드라이브에 올렸습니다' : dest === 'here' ? '이 기기에 넣었습니다' : '저장했습니다'}.${lost ? ` 폴더에 없는 이미지 ${lost}개는 빠졌습니다.` : ''}`, 10000);
+}
+
+// ---------- 분류표: 단행본 순서대로 한 줄에 한 문제, 분야와 Sub를 적으면 그 섹션으로 옮긴다 ----------
+const SH = { domain: '', unit: '', chapter: '', only: false, limit: 300 };
+const LEVELS = ['분야', 'Sub1', 'Sub2', 'Sub3', 'Sub4', 'Sub5'];
+const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+
+function kidsByNames(names) {
+  const d = D();
+  let parent = '';
+  for (const name of names) {
+    const hit = (d.kids.get(parent) || []).find((n) => same(n.name, name));
+    if (!hit) return [];
+    parent = hit.id;
+  }
+  return d.kids.get(parent) || [];
+}
+
+// 이름들의 경로로 문제를 옮긴다. 없는 섹션은 만든다. 빈 경로는 미분류로 돌린다.
+async function applyPath(keys, names) {
+  names = names.map((x) => String(x || '').trim());
+  const cut = names.findIndex((x) => !x);
+  if (cut >= 0) names = names.slice(0, cut);
+  const d = D();
+  const sets = [];
+  let parent = '', fresh = false;
+  let ord = [...S.ent.n.values()].reduce((m, x) => Math.max(m, x.ord || 0), 0);
+  for (const name of names) {
+    const hit = fresh ? null : (d.kids.get(parent) || []).find((n) => same(n.name, name));
+    if (hit) { parent = hit.id; continue; }
+    const id = `n${S.dev}${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}${sets.length}`;
+    sets.push(['n', id, { name, parent, ord: ++ord, del: 0 }]);
+    parent = id; fresh = true;
+  }
+  let moved = 0;
+  for (const k of keys) if ((nodeOf(k) || '') !== parent || fresh) { sets.push(['q', k, { node: parent }]); moved++; }
+  if (sets.length) await st.op(...sets);
+  return { node: parent, moved, made: sets.length - moved };
+}
+
+function pathInputs(values, onDone) {
+  const inputs = LEVELS.map((label, i) => h('input', {
+    class: `sh-in ${i === 0 ? 'sh-f' : ''}`, value: values[i] || '', placeholder: label, 'aria-label': label, list: 'sh-dl', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+    onfocus: () => { $('#sh-dl')?.replaceChildren(...kidsByNames(inputs.slice(0, i).map((x) => x.value.trim())).map((n) => h('option', { value: n.name }))); },
+    onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } },
+  }));
+  const box = h('span', { class: 'sh-path' }, inputs);
+  let last = JSON.stringify(inputs.map((x) => x.value.trim()));
+  const read = () => inputs.map((x) => x.value.trim());
+  box.addEventListener('focusout', (ev) => {
+    if (box.contains(ev.relatedTarget)) return;
+    const now = JSON.stringify(read());
+    if (now === last || !onDone) return;
+    last = now;
+    onDone(read());
+  });
+  return { box, inputs, read, set: (v) => { inputs.forEach((x, i) => { x.value = v[i] || ''; }); last = JSON.stringify(read()); } };
+}
+
+function sheetView() {
+  const keys = allKeys().sort(uwOrder);
+  const opts = (level, pre) => [...new Set(keys.filter((k) => pre.every((v, i) => !v || uwPath(Q(k))[i + 1] === v)).map((k) => uwPath(Q(k))[level + 1]))].sort(natural);
+  const pick = (label, field, list, reset) => h('label', { class: 'sh-pick' }, label, h('select', { 'aria-label': label, onchange: (ev) => { SH[field] = ev.target.value; reset.forEach((f) => { SH[f] = ''; }); SH.limit = 300; renderMain(); } },
+    h('option', { value: '' }, '전체'), list.map((v) => h('option', { value: v, selected: SH[field] === v }, v))));
+  const scope = keys.filter((k) => { const p = uwPath(Q(k)); return (!SH.domain || p[1] === SH.domain) && (!SH.unit || p[2] === SH.unit) && (!SH.chapter || p[3] === SH.chapter) && (!SH.only || !nodeOf(k)) && !rec(k).ex; });
+  const done = keys.filter((k) => nodeOf(k)).length;
+
+  // 위쪽: Q_ID로 바로 옮기기
+  const ids = h('input', { class: 'sh-ids', placeholder: 'Q_ID (여러 개는 빈칸이나 쉼표로)', 'aria-label': 'Q_ID', inputmode: 'numeric', autocomplete: 'off' });
+  const quick = pathInputs([], null);
+  const go1 = () => act(async () => {
+    const want = ids.value.split(/[\s,]+/).filter(Boolean);
+    if (!want.length) { toast('Q_ID를 적으세요.'); return; }
+    const found = [], missing = [];
+    for (const id of want) { const k = keys.find((x) => String(Q(x).id) === id); k ? found.push(k) : missing.push(id); }
+    if (!quick.read()[0]) { toast('분야를 적으세요.'); return; }
+    const r = found.length ? await applyPath(found, quick.read()) : { node: '' };
+    toast(`${found.length}문항을 "${r.node ? st.nodePath(r.node).join(' › ') : ''}"(으)로 옮겼습니다.${missing.length ? ` 목록에 없는 ID: ${missing.join(', ')}` : ''}`, 6000);
+    ids.value = '';
+    renderTop(); renderSide(); renderMain();
+    requestAnimationFrame(() => $('#main .sh-ids')?.focus());
+  });
+
+  const rows = [];
+  let prevCh = null, prevPath = null;
+  for (const k of scope.slice(0, SH.limit)) {
+    const q = Q(k), r = rec(k), p = uwPath(q);
+    const ch = `${p[1]} › ${p[2].replace(/^\d+\.\s*/, '')} › ${p[3]}`;
+    if (ch !== prevCh) { rows.push(h('div', { class: 'sh-group' }, ch)); prevCh = ch; prevPath = null; }
+    const mark = h('span', { class: 'sh-mark' }, nodeOf(k) ? '✓' : '');
+    const pi = pathInputs(nodeOf(k) ? st.nodePath(nodeOf(k)) : [], (names) => act(async () => {
+      await applyPath([k], names);
+      mark.textContent = nodeOf(k) ? '✓' : '';
+      row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
+      pi.set(row._path || []);
+      renderTop(); renderSide();
+    }));
+    const la = lastAttempt(k);
+    const okNow = la ? st.attemptOk(la, q) : null;
+    const row = h('div', { class: 'sh-row' },
+      h('span', { class: 'sh-no' }, `${q.item}`),
+      h('button', { class: 'sh-id ghost', title: '이 문제 열기', onclick: () => act(async () => { U.view = 'list'; U.ctx = { t: 'uw', path: p }; U.book = true; U.cur = null; render(); selectQ(k); requestAnimationFrame(() => $(`#main .qcard[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'start' })); }) }, `${q.id}`),
+      mark,
+      h('button', { class: 'sh-up ghost', title: '윗줄과 같은 분류', 'aria-label': '윗줄과 같은 분류', onclick: () => { const src = row.previousElementSibling && row.previousElementSibling._path; if (!src || !src[0]) { toast('윗줄에 분류가 없습니다.'); return; } pi.set(src); act(async () => { await applyPath([k], src); mark.textContent = '✓'; row._path = src; renderTop(); renderSide(); }); } }, '〃'),
+      pi.box,
+      h('select', { class: 'sh-sel', 'aria-label': '특수', title: '특수: 0 억지, 0? 억지일 수도, 1 궁금증 남음', onchange: (ev) => act(() => st.op(['q', k, { special: ev.target.value }])) },
+        [['', '특수'], ['0', '0'], ['0?', '0?'], ['1', '1']].map(([v, t]) => h('option', { value: v, selected: (r.special || '') === v }, t))),
+      h('select', { class: 'sh-sel', 'aria-label': '정합', title: '정합: 1 맞음, 0 틀림', onchange: (ev) => act(async () => {
+        const v = ev.target.value;
+        if (v === '') { if (S.ent.a.get(`as-${k}`)) await st.op(['a', `as-${k}`, { del: 1 }]); }
+        else await st.op(['a', `as-${k}`, { q: k, ok: Number(v), ans: '', at: Date.now(), src: 'sheet', del: 0 }]);
+        renderSide();
+      }) }, [['', '정합'], ['1', '1'], ['0', '0']].map(([v, t]) => h('option', { value: v, selected: okNow == null ? v === '' : String(Number(okNow)) === v }, t))),
+      isRich(r.memo)
+        ? h('span', { class: 'sh-memo hint' }, '서식 있는 메모 (문제 화면에서 고침)')
+        : h('input', { class: 'sh-memo', value: r.memo || '', placeholder: 'Memo', 'aria-label': 'Memo', onchange: (ev) => act(() => st.op(['q', k, { memo: ev.target.value }])) }));
+    row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
+    prevPath = row._path;
+    rows.push(row);
+  }
+
+  return h('div', { class: 'sheet' },
+    h('datalist', { id: 'sh-dl' }),
+    h('div', { class: 'list-head' },
+      h('h2', null, '분류표', h('span', { class: 'count' }, ` 전체 ${keys.length}문항 중 ${done}문항 분류됨`)),
+      h('div', { class: 'sh-quick' }, h('strong', null, 'Q_ID로 바로'), ids, quick.box, h('button', { class: 'primary', onclick: go1 }, '옮기기')),
+      h('div', { class: 'sh-filters' },
+        pick('권', 'domain', opts(0, []), ['unit', 'chapter']),
+        pick('대단원', 'unit', opts(1, [SH.domain]), ['chapter']),
+        pick('챕터', 'chapter', opts(2, [SH.domain, SH.unit]), []),
+        h('label', { class: 'sh-pick' }, h('input', { type: 'checkbox', checked: SH.only, onchange: (ev) => { SH.only = ev.target.checked; renderMain(); } }), ' 미분류만'),
+        h('span', { class: 'count' }, `${scope.length}문항`))),
+    h('div', { class: 'sh-body' },
+      h('div', { class: 'sh-row sh-headrow' }, h('span', { class: 'sh-no' }, 'No.'), h('span', { class: 'sh-id' }, 'Q_ID'), h('span', { class: 'sh-mark' }), h('span', { class: 'sh-up' }),
+        h('span', { class: 'sh-path' }, LEVELS.map((l) => h('span', { class: 'sh-in' }, l))), h('span', { class: 'sh-sel' }, '특수'), h('span', { class: 'sh-sel' }, '정합'), h('span', { class: 'sh-memo' }, 'Memo')),
+      rows,
+      !scope.length ? h('p', { class: 'hint pad' }, keys.length ? '조건에 맞는 문제가 없습니다.' : '아직 문제 목록이 없습니다. 노트북의 설정에서 추출 폴더를 고르면 전체 목록이 들어옵니다.') : null,
+      scope.length > SH.limit ? h('button', { class: 'more', onclick: () => { SH.limit += 300; renderMain(); } }, `다음 300문항 더 보기 (남은 ${scope.length - SH.limit}문항)`) : null));
 }
 
 // ---------- 시작 ----------
