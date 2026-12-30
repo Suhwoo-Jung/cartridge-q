@@ -193,7 +193,7 @@ body.exp-big #rec .rec-exp { flex: 1 1 auto; }
 /* 분류표 */
 body.sheet-on #rec, body.sheet-on #sp2 { display: none; }
 body.sheet-on #main { grid-column-end: span 3; overflow: hidden; display: flex; flex-direction: column; }
-.sheet { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.shv { display: flex; flex-direction: column; min-height: 0; height: 100%; }
 .sh-quick, .sh-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .sh-pick { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--quiet); } .sh-pick select { max-width: 15em; }
 .sh-body { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; padding: 0 12px 40px; }
@@ -216,3 +216,10 @@ button.more { display: block; margin: 16px auto; }
 .modal-wrap:has(.memo-modal) { align-items: flex-start; padding-top: 3dvh; }
 .modal:has(.memo-modal) { width: min(760px, 96vw); max-width: none; }
 .memo-modal .ed-area { min-height: 150px; max-height: 30dvh; }
+
+.sh-row.sel { background: color-mix(in srgb, var(--accent, #2456c9) 12%, transparent); border-radius: 6px; }
+.sh-row.sel .sh-id { color: var(--accent, #2456c9); }
+.sh-in.hl, .sh-sel.hl { outline: 2px solid var(--accent, #2456c9); outline-offset: -1px; background: color-mix(in srgb, var(--accent, #2456c9) 18%, var(--panel)); }
+.sh-hbtn { min-height: 30px !important; font-size: 12.5px; font-weight: 600; text-align: center; border: 1px solid var(--line) !important; border-radius: 6px; background: var(--panel); color: var(--ink); padding: 0 4px !important; }
+button.sh-no { min-height: 32px; padding: 0 2px; }
+.sh-selcount[hidden] { display: none; }

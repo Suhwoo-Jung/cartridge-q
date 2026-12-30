@@ -316,11 +316,11 @@ function pickNode(title, { exclude = null, root = false } = {}) {
     const draw = () => {
       const words = inp.value.toLowerCase().split(/\s+/).filter(Boolean);
       const hit = items.filter((it) => words.every((w) => it.text.toLowerCase().includes(w))).slice(0, 300);
-      listEl.replaceChildren(
+      listEl.replaceChildren(...[
         root ? h('button', { class: 'pick', onclick: () => fin('') }, '(맨 위 단계)') : null,
         ...(!root && !words.length ? recent.filter((id) => id !== exclude && d.alive(id)).map((id) => h('button', { class: 'pick recent', onclick: () => fin(id) }, `최근: ${st.nodePath(id).join(' › ')}`)) : []),
         ...hit.map((it) => h('button', { class: 'pick', style: words.length ? '' : `padding-left:${12 + it.depth * 16}px`, onclick: () => fin(it.id) }, words.length ? it.text : it.text.split(' › ').pop())),
-        !hit.length ? h('p', { class: 'hint' }, '맞는 섹션이 없습니다.') : null);
+        !hit.length ? h('p', { class: 'hint' }, '맞는 섹션이 없습니다.') : null].filter(Boolean));
     };
     draw();
     const close = modal(title, h('div', null, inp, listEl), [
@@ -1042,10 +1042,31 @@ async function applyPath(keys, names) {
   return { node: parent, moved, made: sets.length - moved };
 }
 
-function pathInputs(values, onDone) {
+// 깊이 i(0 = 분야)에 있는 살아 있는 섹션들
+function nodesAtDepth(i) {
+  const d = D();
+  const out = [];
+  const walk = (parent, depth, path) => { for (const n of d.kids.get(parent) || []) { const p = [...path, n.name]; if (depth === i) out.push({ id: n.id, path: p }); else walk(n.id, depth + 1, p); } };
+  walk('', 0, []);
+  return out;
+}
+// 아랫단계만 적힌 경우 윗단계를 채운다. 예: Sub2에 "Ca"만 적으면 그 섹션의 Sub1과 분야가 채워진다.
+function fillUp(names) {
+  names = names.map((x) => String(x || '').trim());
+  for (let i = names.length - 1; i > 0; i--) {
+    if (!names[i] || names.slice(0, i).every(Boolean)) continue;
+    const hits = nodesAtDepth(i).filter((n) => same(n.path[i], names[i]) && names.slice(0, i).every((v, j) => !v || same(v, n.path[j])));
+    if (hits.length === 1) { for (let j = 0; j <= i; j++) names[j] = hits[0].path[j]; break; }
+  }
+  return names;
+}
+
+const SHS = { rows: new Set(), col: null };
+
+function pathInputs(values, onDone, hl = () => false) {
   const inputs = LEVELS.map((label, i) => h('input', {
-    class: `sh-in ${i === 0 ? 'sh-f' : ''}`, value: values[i] || '', placeholder: label, 'aria-label': label, list: 'sh-dl', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
-    onfocus: () => { $('#sh-dl')?.replaceChildren(...kidsByNames(inputs.slice(0, i).map((x) => x.value.trim())).map((n) => h('option', { value: n.name }))); },
+    class: `sh-in ${i === 0 ? 'sh-f' : ''} ${hl(i) ? 'hl' : ''}`, value: values[i] || '', placeholder: label, 'aria-label': label, list: 'sh-dl', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
+    onfocus: () => { const up = inputs.slice(0, i).map((x) => x.value.trim()); const names = up.every(Boolean) ? kidsByNames(up).map((n) => n.name) : [...new Set(nodesAtDepth(i).filter((n) => up.every((v, j) => !v || same(v, n.path[j]))).map((n) => n.path[i]))].sort(natural); $('#sh-dl')?.replaceChildren(...names.map((v) => h('option', { value: v }))); },
     onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } },
   }));
   const box = h('span', { class: 'sh-path' }, inputs);
@@ -1053,9 +1074,10 @@ function pathInputs(values, onDone) {
   const read = () => inputs.map((x) => x.value.trim());
   box.addEventListener('focusout', (ev) => {
     if (box.contains(ev.relatedTarget)) return;
-    const now = JSON.stringify(read());
-    if (now === last || !onDone) return;
-    last = now;
+    if (JSON.stringify(read()) === last || !onDone) return;
+    const filled = fillUp(read());
+    inputs.forEach((x, i) => { x.value = filled[i] || ''; });
+    last = JSON.stringify(read());
     onDone(read());
   });
   return { box, inputs, read, set: (v) => { inputs.forEach((x, i) => { x.value = v[i] || ''; }); last = JSON.stringify(read()); } };
@@ -1083,6 +1105,64 @@ function memoCell(k) {
   const draw = () => { const t = text(); cell.textContent = t || 'Memo'; cell.classList.toggle('empty', !t); };
   draw();
   return cell;
+}
+
+// 여러 줄을 고른 뒤 열 제목을 누르면 그 열을 한 번에 채운다.
+function bulkFill(col) {
+  const keys = [...SHS.rows].filter((k) => Q(k));
+  if (!keys.length) { toast('먼저 Q_ID를 눌러 줄을 고르세요. 여러 줄을 고를 수 있습니다.'); return; }
+  SHS.col = col; renderMain();
+  let close = () => {};
+  const end = () => { close(); SHS.col = null; renderTop(); renderSide(); renderMain(); };
+  const run = (fn) => act(async () => { const msg = await fn(); end(); if (msg) toast(msg, 6000); });
+  const namesOf = (k) => (nodeOf(k) ? st.nodePath(nodeOf(k)) : []);
+  let body;
+  if (typeof col === 'number') {
+    const all = nodesAtDepth(col).sort((a, b) => natural(a.path[col], b.path[col]) || natural(a.path.join(' '), b.path.join(' ')));
+    const listEl = h('div', { class: 'pick-list' });
+    const inp = h('input', { type: 'search', class: 'wide', placeholder: `${LEVELS[col]} 이름 찾기 또는 새 이름`, 'aria-label': `${LEVELS[col]} 이름`, oninput: () => draw() });
+    const setNode = (n) => run(async () => {
+      for (const k of keys) await applyPath([k], [...n.path, ...namesOf(k).slice(col + 1)]);
+      return `${keys.length}줄의 ${LEVELS[col]}에 "${n.path[col]}"을(를) 넣었습니다.`;
+    });
+    const setNew = (name) => run(async () => {
+      let skip = 0;
+      for (const k of keys) {
+        const old = namesOf(k);
+        const next = fillUp([...old.slice(0, col), ...Array(Math.max(0, col - old.length)).fill(''), name, ...old.slice(col + 1)]);
+        if (next.slice(0, col).some((x) => !x)) { skip++; continue; }
+        await applyPath([k], next);
+      }
+      return `${keys.length - skip}줄에 "${name}"을(를) 넣었습니다.${skip ? ` 윗단계가 비어 있는 ${skip}줄은 건너뛰었습니다.` : ''}`;
+    });
+    const clear = () => run(async () => { for (const k of keys) await applyPath([k], namesOf(k).slice(0, col)); return `${keys.length}줄의 ${LEVELS[col]}부터 아래를 비웠습니다.`; });
+    const draw = () => {
+      const words = inp.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+      const hit = all.filter((n) => words.every((w) => n.path.join(' ').toLowerCase().includes(w))).slice(0, 400);
+      const typed = inp.value.trim();
+      listEl.replaceChildren(...[
+        typed && !all.some((n) => same(n.path[col], typed)) ? h('button', { class: 'pick recent', onclick: () => setNew(typed) }, `새 이름 "${typed}"(으)로 넣기`) : null,
+        ...hit.map((n) => h('button', { class: 'pick', onclick: () => setNode(n) }, h('strong', null, n.path[col]), col ? h('span', { class: 'count' }, `  ${n.path.slice(0, col).join(' › ')}`) : null)),
+        !hit.length && !typed ? h('p', { class: 'hint' }, '아직 이 단계에 섹션이 없습니다. 위 칸에 새 이름을 적으세요.') : null].filter(Boolean));
+    };
+    draw();
+    body = h('div', null, inp, listEl);
+    close = modal(`${keys.length}줄의 ${LEVELS[col]} 한 번에 넣기`, body, [h('button', { onclick: end }, '취소'), h('button', { onclick: clear }, '비우기')]);
+  } else {
+    const opts = col === 'special' ? [['0', '0 (억지)'], ['0?', '0? (억지일 수도)'], ['1', '1 (궁금증 남음)'], ['', '비우기']] : [['1', '1 (맞음)'], ['0', '0 (틀림)'], ['', '비우기']];
+    const put = (v) => run(async () => {
+      if (col === 'special') await st.op(...keys.map((k) => ['q', k, { special: v }]));
+      else {
+        const sets = keys.map((k) => (v === '' ? (S.ent.a.get(`as-${k}`) ? ['a', `as-${k}`, { del: 1 }] : null) : ['a', `as-${k}`, { q: k, ok: Number(v), ans: '', at: Date.now(), src: 'sheet', del: 0 }])).filter(Boolean);
+        if (sets.length) await st.op(...sets);
+      }
+      return `${keys.length}줄의 ${col === 'special' ? '특수' : '정합'}을 바꿨습니다.`;
+    });
+    body = h('div', { class: 'pick-list' }, opts.map(([v, t]) => h('button', { class: 'pick', onclick: () => put(v) }, t)));
+    close = modal(`${keys.length}줄의 ${col === 'special' ? '특수' : '정합'} 한 번에 넣기`, body, [h('button', { onclick: end }, '취소')]);
+  }
+  const wrap = body.closest('.modal-wrap');
+  if (wrap) wrap.addEventListener('click', (ev) => { if (ev.target === wrap || ev.target.closest('.modal-head button')) { SHS.col = null; requestAnimationFrame(renderMain); } }, true);
 }
 
 function sheetView() {
@@ -1116,24 +1196,28 @@ function sheetView() {
     const ch = `${p[1]} › ${p[2].replace(/^\d+\.\s*/, '')} › ${p[3]}`;
     if (ch !== prevCh) { rows.push(h('div', { class: 'sh-group' }, ch)); prevCh = ch; prevPath = null; }
     const mark = h('span', { class: 'sh-mark' }, nodeOf(k) ? '✓' : '');
+    const on = SHS.rows.has(k);
     const pi = pathInputs(nodeOf(k) ? st.nodePath(nodeOf(k)) : [], (names) => act(async () => {
+      const gap = names.findIndex((x) => !x);
+      if (gap >= 0 && names.slice(gap).some(Boolean)) { toast(`${LEVELS[gap]} 칸이 비어 있고, 아래 칸의 이름만으로는 윗단계를 하나로 정할 수 없습니다. ${LEVELS[gap]}을(를) 적어 주세요.`, 7000); return; }
       await applyPath([k], names);
       mark.textContent = nodeOf(k) ? '✓' : '';
       row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
       pi.set(row._path || []);
       renderTop(); renderSide();
-    }));
+    }), (i) => on && SHS.col === i);
     const la = lastAttempt(k);
     const okNow = la ? st.attemptOk(la, q) : null;
-    const row = h('div', { class: 'sh-row' },
-      h('span', { class: 'sh-no' }, `${q.item}`),
-      h('button', { class: 'sh-id ghost', title: '이 문제 열기', onclick: () => act(async () => { U.view = 'list'; U.ctx = { t: 'uw', path: p }; U.book = true; U.cur = null; render(); selectQ(k); requestAnimationFrame(() => $(`#main .qcard[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'start' })); }) }, `${q.id}`),
+    const open = () => act(async () => { U.view = 'list'; U.ctx = { t: 'uw', path: p }; U.book = true; U.cur = null; render(); selectQ(k); requestAnimationFrame(() => $(`#main .qcard[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'start' })); });
+    const row = h('div', { class: `sh-row ${on ? 'sel' : ''}` },
+      h('button', { class: 'sh-no ghost', title: '이 문제 열기', 'aria-label': `${q.item}번 문제 열기`, onclick: open }, `${q.item}`),
+      h('button', { class: 'sh-id ghost', title: '줄 고르기', 'aria-pressed': String(on), onclick: () => { SHS.rows.has(k) ? SHS.rows.delete(k) : SHS.rows.add(k); row.classList.toggle('sel', SHS.rows.has(k)); const c = $('#main .sh-selcount'); if (c) { c.textContent = SHS.rows.size ? `${SHS.rows.size}줄 고름 · 선택 해제` : ''; c.hidden = !SHS.rows.size; } } }, `${q.id}`),
       mark,
       h('button', { class: 'sh-up ghost', title: '윗줄과 같은 분류', 'aria-label': '윗줄과 같은 분류', onclick: () => { const src = row.previousElementSibling && row.previousElementSibling._path; if (!src || !src[0]) { toast('윗줄에 분류가 없습니다.'); return; } pi.set(src); act(async () => { await applyPath([k], src); mark.textContent = '✓'; row._path = src; renderTop(); renderSide(); }); } }, '〃'),
       pi.box,
-      h('select', { class: 'sh-sel', 'aria-label': '특수', title: '특수: 0 억지, 0? 억지일 수도, 1 궁금증 남음', onchange: (ev) => act(() => st.op(['q', k, { special: ev.target.value }])) },
+      h('select', { class: `sh-sel ${on && SHS.col === 'special' ? 'hl' : ''}`, 'aria-label': '특수', title: '특수: 0 억지, 0? 억지일 수도, 1 궁금증 남음', onchange: (ev) => act(() => st.op(['q', k, { special: ev.target.value }])) },
         [['', '특수'], ['0', '0'], ['0?', '0?'], ['1', '1']].map(([v, t]) => h('option', { value: v, selected: (r.special || '') === v }, t))),
-      h('select', { class: 'sh-sel', 'aria-label': '정합', title: '정합: 1 맞음, 0 틀림', onchange: (ev) => act(async () => {
+      h('select', { class: `sh-sel ${on && SHS.col === 'ok' ? 'hl' : ''}`, 'aria-label': '정합', title: '정합: 1 맞음, 0 틀림', onchange: (ev) => act(async () => {
         const v = ev.target.value;
         if (v === '') { if (S.ent.a.get(`as-${k}`)) await st.op(['a', `as-${k}`, { del: 1 }]); }
         else await st.op(['a', `as-${k}`, { q: k, ok: Number(v), ans: '', at: Date.now(), src: 'sheet', del: 0 }]);
@@ -1145,7 +1229,7 @@ function sheetView() {
     rows.push(row);
   }
 
-  return h('div', { class: 'sheet' },
+  return h('div', { class: 'shv' },
     h('datalist', { id: 'sh-dl' }),
     h('div', { class: 'list-head' },
       h('h2', null, '분류표', h('span', { class: 'count' }, ` 전체 ${keys.length}문항 중 ${done}문항 분류됨`)),
@@ -1155,10 +1239,12 @@ function sheetView() {
         pick('대단원', 'unit', opts(1, [SH.domain]), ['chapter']),
         pick('챕터', 'chapter', opts(2, [SH.domain, SH.unit]), []),
         h('label', { class: 'sh-pick' }, h('input', { type: 'checkbox', checked: SH.only, onchange: (ev) => { SH.only = ev.target.checked; renderMain(); } }), ' 미분류만'),
-        h('span', { class: 'count' }, `${scope.length}문항`))),
+        h('span', { class: 'count' }, `${scope.length}문항`),
+        h('button', { class: 'chip sh-selcount', hidden: !SHS.rows.size, onclick: () => { SHS.rows.clear(); renderMain(); } }, SHS.rows.size ? `${SHS.rows.size}줄 고름 · 선택 해제` : ''),
+        h('span', { class: 'hint' }, 'Q_ID를 눌러 줄을 고르고 열 제목을 누르면 한 번에 넣습니다.'))),
     h('div', { class: 'sh-body' },
       h('div', { class: 'sh-row sh-headrow' }, h('span', { class: 'sh-no' }, 'No.'), h('span', { class: 'sh-id' }, 'Q_ID'), h('span', { class: 'sh-mark' }), h('span', { class: 'sh-up' }),
-        h('span', { class: 'sh-path' }, LEVELS.map((l) => h('span', { class: 'sh-in' }, l))), h('span', { class: 'sh-sel' }, '특수'), h('span', { class: 'sh-sel' }, '정합'), h('span', { class: 'sh-memo' }, 'Memo')),
+        h('span', { class: 'sh-path' }, LEVELS.map((l, i) => h('button', { class: 'sh-in sh-hbtn', title: `고른 줄의 ${l} 한 번에 넣기`, onclick: () => bulkFill(i) }, l))), h('button', { class: 'sh-sel sh-hbtn', onclick: () => bulkFill('special') }, '특수'), h('button', { class: 'sh-sel sh-hbtn', onclick: () => bulkFill('ok') }, '정합'), h('span', { class: 'sh-memo' }, 'Memo')),
       rows,
       !scope.length ? h('p', { class: 'hint pad' }, keys.length ? '조건에 맞는 문제가 없습니다.' : '아직 문제 목록이 없습니다. 노트북의 설정에서 추출 폴더를 고르면 전체 목록이 들어옵니다.') : null,
       scope.length > SH.limit ? h('button', { class: 'more', onclick: () => { SH.limit += 300; renderMain(); } }, `다음 300문항 더 보기 (남은 ${scope.length - SH.limit}문항)`) : null));
