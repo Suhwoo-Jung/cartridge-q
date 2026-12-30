@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Cartridge Q</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icon-180.png">
+<link rel="icon" href="./icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cartridge Q">
+<meta name="theme-color" content="#f6f5f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1a" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<div id="app">
+  <header id="top"></header>
+  <div id="body" data-pane="side">
+    <aside id="side" aria-label="목차"></aside>
+    <div class="split" id="sp1" role="separator" aria-label="목차 폭 조절"></div>
+    <main id="main"></main>
+    <div class="split" id="sp2" role="separator" aria-label="문제와 해설 폭 조절"></div>
+    <aside id="rec" aria-label="해설과 메모"></aside>
+  </div>
+  <nav id="tabs" aria-label="화면 전환"></nav>
+</div>
+<div id="modal-root"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
