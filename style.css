@@ -186,3 +186,6 @@ body.exp-big #main, body.exp-big #sp2, body.exp-big #rec .hsplit, body.exp-big #
 body.exp-big #rec { grid-column-end: span 3; }
 .pane-title { gap: 10px; } .pane-title .grow { flex: 1; }
 body.exp-big #rec .rec-exp { flex: 1 1 auto; }
+
+.card-foot .sec-btn { max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick.recent { font-weight: 600; }

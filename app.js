@@ -317,6 +317,7 @@ function pickNode(title, { exclude = null, root = false } = {}) {
       const hit = items.filter((it) => words.every((w) => it.text.toLowerCase().includes(w))).slice(0, 300);
       listEl.replaceChildren(
         root ? h('button', { class: 'pick', onclick: () => fin('') }, '(맨 위 단계)') : null,
+        ...(!root && !words.length ? recent.filter((id) => id !== exclude && d.alive(id)).map((id) => h('button', { class: 'pick recent', onclick: () => fin(id) }, `최근: ${st.nodePath(id).join(' › ')}`)) : []),
         ...hit.map((it) => h('button', { class: 'pick', style: words.length ? '' : `padding-left:${12 + it.depth * 16}px`, onclick: () => fin(it.id) }, words.length ? it.text : it.text.split(' › ').pop())),
         !hit.length ? h('p', { class: 'hint' }, '맞는 섹션이 없습니다.') : null);
     };
@@ -549,6 +550,7 @@ function cardFoot(key) {
     letterButtons(key),
     h('span', { class: 'qmarks' }, marks(key), rec(key).star ? h('span', { class: 'star' }, '★') : null),
     h('span', { class: 'grow' }),
+    h('button', { class: 'sec-btn', title: '이 문제의 섹션 정하기', onclick: () => assign([key], true) }, nodeOf(key) && S.ent.n.get(nodeOf(key)) ? `분류: ${S.ent.n.get(nodeOf(key)).name}` : '분류하기'),
     h('button', { class: U.cur === key ? 'primary' : '', onclick: () => selectQ(key) }, atts.length || U.cur === key ? '해설·메모' : '해설·메모 보기'));
 }
 function card(key, n) {
@@ -635,16 +637,23 @@ function renderMain() {
   box.replaceChildren(head, body);
 }
 
-async function assign(keys) {
+async function assign(keys, inCard = false) {
   const id = await pickNode(`${keys.length}문항을 어느 섹션으로 옮길까요?`);
   if (!id) return;
   await act(async () => {
     await st.op(...keys.map((k) => ['q', k, { node: id }]));
+    recent = [id, ...recent.filter((x) => x !== id)].slice(0, 6);
+    localStorage.setItem('cq_recent', JSON.stringify(recent));
     if (U.pick) U.pick = new Set();
     toast(`${keys.length}문항을 "${st.nodePath(id).join(' › ')}"(으)로 옮겼습니다.`);
-    renderTop(); renderSide(); renderMain(); renderRec();
+    renderTop(); renderSide();
+    // 문제집 화면에서 한 문제를 분류할 때는 보던 자리가 움직이지 않게 그 카드만 고친다.
+    if (!(inCard && keys.length === 1 && refreshCard(keys[0]))) renderMain();
+    renderRec();
   });
 }
+let recent = [];
+try { recent = JSON.parse(localStorage.getItem('cq_recent') || '[]'); } catch { recent = []; }
 
 // ---------- 오른쪽: 해설과 메모 ----------
 function renderRec() {
