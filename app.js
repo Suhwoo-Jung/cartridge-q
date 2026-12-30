@@ -1061,6 +1061,30 @@ function pathInputs(values, onDone) {
   return { box, inputs, read, set: (v) => { inputs.forEach((x, i) => { x.value = v[i] || ''; }); last = JSON.stringify(read()); } };
 }
 
+// 분류표의 Memo 칸: 누르면 문제 화면과 같은 입력칸(기호, 들여쓰기, 사진, 그림)이 뜬다.
+function memoCell(k) {
+  const text = () => memoToText(rec(k).memo || '').replace(/\s+/g, ' ').trim();
+  const cell = h('button', { class: 'sh-memo sh-memo-btn', title: '메모 적기', onclick: () => {
+    const ed = richEditor({ html: memoToHtml(rec(k).memo || ''), placeholder: '여기에 메모를 적습니다. 펜슬로 쓰면 글자로 바뀝니다.', owner: `q:${k}`, urls: U.urls, label: `문제 ${Q(k).id} 메모` });
+    const save = () => act(async () => {
+      const v = ed.isEmpty() ? '' : ed.value();
+      if (v !== (rec(k).memo || '')) await st.op(['q', k, { memo: v }]);
+      close();
+      draw();
+      renderTop();
+    });
+    const close = modal(`${Q(k).src} ${Q(k).id} 메모`, h('div', { class: 'memo-modal' }, ed.el), [
+      h('button', { onclick: () => close() }, '취소'),
+      h('button', { class: 'primary', onclick: save }, '저장')]);
+    const wrap = ed.el.closest('.modal-wrap');
+    if (wrap) wrap.addEventListener('click', (ev) => { if (ev.target === wrap) { ev.stopPropagation(); save(); } }, true);
+    requestAnimationFrame(() => ed.focus());
+  } });
+  const draw = () => { const t = text(); cell.textContent = t || 'Memo'; cell.classList.toggle('empty', !t); };
+  draw();
+  return cell;
+}
+
 function sheetView() {
   const keys = allKeys().sort(uwOrder);
   const opts = (level, pre) => [...new Set(keys.filter((k) => pre.every((v, i) => !v || uwPath(Q(k))[i + 1] === v)).map((k) => uwPath(Q(k))[level + 1]))].sort(natural);
@@ -1115,9 +1139,7 @@ function sheetView() {
         else await st.op(['a', `as-${k}`, { q: k, ok: Number(v), ans: '', at: Date.now(), src: 'sheet', del: 0 }]);
         renderSide();
       }) }, [['', '정합'], ['1', '1'], ['0', '0']].map(([v, t]) => h('option', { value: v, selected: okNow == null ? v === '' : String(Number(okNow)) === v }, t))),
-      isRich(r.memo)
-        ? h('span', { class: 'sh-memo hint' }, '서식 있는 메모 (문제 화면에서 고침)')
-        : h('input', { class: 'sh-memo', value: r.memo || '', placeholder: 'Memo', 'aria-label': 'Memo', onchange: (ev) => act(() => st.op(['q', k, { memo: ev.target.value }])) }));
+      memoCell(k));
     row._path = nodeOf(k) ? st.nodePath(nodeOf(k)) : null;
     prevPath = row._path;
     rows.push(row);

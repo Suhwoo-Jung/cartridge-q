@@ -210,3 +210,9 @@ body.sheet-on #main { grid-column-end: span 3; overflow: hidden; display: flex; 
 .sh-memo { flex: 2 1 0; min-width: 0; width: 0; min-height: 32px; padding: 2px 8px; font-size: 14px; }
 .sh-ids { flex: 0 1 15em; min-height: 34px; } .sh-quick .sh-path { flex: 1 1 420px; }
 button.more { display: block; margin: 16px auto; }
+
+.sh-memo-btn { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; background: var(--panel); }
+.sh-memo-btn.empty { color: var(--quiet); }
+.modal-wrap:has(.memo-modal) { align-items: flex-start; padding-top: 3dvh; }
+.modal:has(.memo-modal) { width: min(760px, 96vw); max-width: none; }
+.memo-modal .ed-area { min-height: 150px; max-height: 30dvh; }
