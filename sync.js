@@ -153,6 +153,7 @@ export async function importSheet(rows, src = 'UW') {
       parent = id;
     });
     const set = { sh, special, unsure, loc: r.location || '', so: Number(r.row) || 0 };
+    if (old.dp || old.inc) { set.dp = null; set.inc = 0; }
     if (parent) { set.node = parent; assigned++; }
     if (r.memo) { set.memo = r.memo; memos++; }
     sets.push(['q', key, set]);

@@ -1,5 +1,5 @@
 // 앱 화면 파일을 기기에 보관해 인터넷 없이 열리게 한다. 문제 이미지와 기록은 여기가 아니라 기기 저장소(IndexedDB)에 있다.
-const VERSION = 'cq-0.3.3';
+const VERSION = 'cq-0.3.4';
 const FILES = ['./', './index.html', './style.css', './app.js', './store.js', './sync.js', './drive.js', './pack.js', './ui.js', './ink.js', './editor.js', './config.js', './manifest.webmanifest', './icon-180.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (ev) => {
