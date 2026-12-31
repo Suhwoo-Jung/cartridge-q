@@ -17,6 +17,7 @@ export function memoToText(m) {
   const d = new DOMParser().parseFromString(m.slice(1).replace(/<(br|\/div|\/p|\/li|\/tr)>/gi, '$&\n').replace(/<\/t[dh]>/gi, '$& '), 'text/html');
   return d.body.textContent || '';
 }
+export const richOf = (html) => RICH + html;
 export function joinMemo(a, b) {
   if (!a) return b;
   if (!b) return a;
@@ -35,8 +36,12 @@ export function sanitize(html) {
       }
       const keep = {};
       if (el.tagName === 'IMG') {
-        if (!el.dataset.ph) { el.remove(); continue; }
-        keep['data-ph'] = el.dataset.ph;
+        // data-ph = 메모에 올린 사진, data-qi = 문제·해설 이미지를 가리킴("출처|경로")
+        const qi = el.dataset.qi;
+        if (el.dataset.ph) keep['data-ph'] = el.dataset.ph;
+        else if (qi && /^[^"<>|]+\|[^"<>|]+$/.test(qi)) keep['data-qi'] = qi;
+        else { el.remove(); continue; }
+        if (el.dataset.al === 'c' || el.dataset.al === 'r') keep['data-al'] = el.dataset.al;
       }
       if (el.tagName === 'DIV' && el.dataset.ink) { keep['data-ink'] = el.dataset.ink; keep.class = 'inkblk'; keep.contenteditable = 'false'; }
       else if (el.classList.contains('green')) keep.class = 'green';
@@ -45,6 +50,8 @@ export function sanitize(html) {
       if (color && /^[#a-z0-9(), .]+$/i.test(color)) css.push(`color:${color}`);
       const pad = el.tagName === 'DIV' ? el.style.paddingLeft : '';
       if (/^\d+(\.\d+)?em$/.test(pad)) css.push(`padding-left:${pad}`);
+      const iw = el.tagName === 'IMG' ? el.style.width : '';
+      if (/^\d+(\.\d+)?%$/.test(iw)) css.push(`width:${iw}`);
       if (css.length) keep.style = css.join(';');
       for (const a of [...el.attributes]) el.removeAttribute(a.name);
       for (const k in keep) el.setAttribute(k, keep[k]);
@@ -63,6 +70,17 @@ export function hydrate(root, urls) {
     st.getBlob(img.dataset.ph).then((buf) => {
       if (!buf) { img.alt = '사진은 동기화하면 받아집니다.'; return; }
       const u = URL.createObjectURL(new Blob([buf], { type: 'image/jpeg' }));
+      if (urls) urls.push(u);
+      img.src = u;
+    });
+  }
+  for (const img of root.querySelectorAll('img[data-qi]')) {
+    if (img.src) continue;
+    img.alt = '문제 이미지';
+    const [src, path] = img.dataset.qi.split('|');
+    st.getImg(src, path).then((blob) => {
+      if (!blob) { img.alt = '이 이미지는 이 기기에 아직 없습니다. 설정에서 이 단원의 이미지 묶음을 받으세요.'; return; }
+      const u = URL.createObjectURL(blob);
       if (urls) urls.push(u);
       img.src = u;
     });
@@ -212,6 +230,99 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
   const tblBar = h('span', { class: 'ed-tbl', hidden: true },
     btn('행+', '아래에 행 넣기', () => tableOp('row+')), btn('열+', '오른쪽에 열 넣기', () => tableOp('col+')),
     btn('행−', '이 행 지우기', () => tableOp('row-')), btn('열−', '이 열 지우기', () => tableOp('col-')), btn('표 지우기', '표 전체 지우기', () => tableOp('del')));
+  // ---- 메모 안의 이미지: 누르면 고르고, 모서리 손잡이로 크기를, 끌어서 줄 사이 위치를 바꾼다 ----
+  let selImg = null, grip = null, marker = null;
+  const place = () => {
+    if (!selImg || !selImg.isConnected || !area.isConnected) { pickImg(null); return; }
+    const r = selImg.getBoundingClientRect(), a = area.getBoundingClientRect();
+    const out = r.bottom < a.top + 4 || r.bottom > a.bottom + 14;
+    grip.hidden = out;
+    grip.style.left = `${r.right - 15}px`; grip.style.top = `${r.bottom - 15}px`;
+  };
+  // 입력칸과 도구 밖을 누르면 이미지 고르기를 푼다(창이 닫혀도 손잡이가 남지 않게).
+  const offTap = (ev) => { if (!area.isConnected || !(area.contains(ev.target) || bar.contains(ev.target) || ev.target === grip)) pickImg(null); };
+  const pickImg = (img) => {
+    if (selImg) selImg.classList.remove('sel');
+    selImg = img && img.isConnected ? img : null;
+    imgBar.hidden = !selImg;
+    document.removeEventListener('pointerdown', offTap, true);
+    if (!selImg) { grip?.remove(); grip = null; return; }
+    document.addEventListener('pointerdown', offTap, true);
+    selImg.classList.add('sel');
+    selImg.draggable = false;
+    if (!grip) {
+      grip = h('div', { class: 'img-grip', title: '끌어서 크기 바꾸기' });
+      document.body.append(grip);
+      grip.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        grip.setPointerCapture(ev.pointerId);
+        const img0 = selImg;
+        const left = img0.getBoundingClientRect().left;
+        const full = img0.parentNode.getBoundingClientRect().width || 1;
+        let raf = 0, x = ev.clientX;
+        const apply = () => { raf = 0; const pct = Math.max(8, Math.min(100, ((x - left) / full) * 100)); img0.style.width = `${Math.round(pct * 10) / 10}%`; place(); };
+        const move = (e) => { x = e.clientX; if (!raf) raf = requestAnimationFrame(apply); };
+        const up = () => { grip?.removeEventListener('pointermove', move); grip?.removeEventListener('pointerup', up); grip?.removeEventListener('pointercancel', up); changed(); };
+        grip.addEventListener('pointermove', move); grip.addEventListener('pointerup', up); grip.addEventListener('pointercancel', up);
+      });
+    }
+    place();
+  };
+  const imgSize = (d) => { if (!selImg) return; const full = selImg.parentNode.getBoundingClientRect().width || 1; const cur = (selImg.getBoundingClientRect().width / full) * 100; selImg.style.width = `${Math.max(8, Math.min(100, Math.round((cur + d) / 5) * 5))}%`; place(); changed(); };
+  const imgAlign = (v) => { if (!selImg) return; if (v) selImg.dataset.al = v; else delete selImg.dataset.al; place(); changed(); };
+  // 이미지가 놓일 수 있는 자리: 같은 바탕(입력칸 또는 표의 칸) 안의 줄과 줄 사이
+  const slots = (root, skip) => [...root.childNodes].filter((n) => n !== skip && (n.nodeType === 1 ? n.tagName !== 'BR' : n.data.trim()));
+  const imgStep = (dir) => {
+    if (!selImg) return;
+    const root = rootOf(selImg);
+    let top = selImg; while (top.parentNode !== root) top = top.parentNode;
+    if (top !== selImg) { dir < 0 ? top.before(selImg) : top.after(selImg); }
+    else { const l = slots(root, null); const t = l[l.indexOf(selImg) + dir]; if (!t) return; dir < 0 ? t.before(selImg) : t.after(selImg); }
+    selImg.scrollIntoView({ block: 'nearest' }); place(); changed();
+  };
+  const imgBar = h('span', { class: 'ed-tbl ed-img', hidden: true },
+    btn('작게', '이미지 작게', () => imgSize(-10)), btn('크게', '이미지 크게', () => imgSize(10)),
+    btn('왼쪽', '왼쪽에 붙이기', () => imgAlign('')), btn('가운데', '가운데에 놓기', () => imgAlign('c')), btn('오른쪽', '오른쪽에 붙이기', () => imgAlign('r')),
+    btn('위로', '한 줄 위로 옮기기', () => imgStep(-1)), btn('아래로', '한 줄 아래로 옮기기', () => imgStep(1)),
+    btn('이미지 지우기', '메모에서 이 이미지 지우기', () => { if (!selImg) return; const x = selImg; pickImg(null); x.remove(); changed(); }));
+  area.addEventListener('click', (ev) => { pickImg(ev.target.tagName === 'IMG' ? ev.target : null); });
+  area.addEventListener('scroll', () => { if (selImg) place(); });
+  area.addEventListener('input', () => { if (selImg) requestAnimationFrame(place); });
+  // 고른 이미지를 끌면 줄 사이로 옮긴다.
+  area.addEventListener('pointerdown', (ev) => {
+    const img = ev.target;
+    if (img.tagName !== 'IMG' || img !== selImg || ev.button > 0) return;
+    ev.preventDefault();
+    const root = rootOf(img);
+    const sx = ev.clientX, sy = ev.clientY;
+    let moving = false, target = null;
+    const move = (e) => {
+      if (!moving && Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+      if (!moving) { moving = true; img.classList.add('moving'); marker = h('div', { class: 'img-marker' }); document.body.append(marker); }
+      const a = area.getBoundingClientRect();
+      if (e.clientY < a.top + 24) area.scrollTop -= 10; else if (e.clientY > a.bottom - 24) area.scrollTop += 10;
+      let top = img; while (top.parentNode !== root) top = top.parentNode;
+      let best = null;
+      for (const n of slots(root, top === img ? img : null)) {
+        let r;
+        if (n.nodeType === 1) r = n.getBoundingClientRect(); else { const g = document.createRange(); g.selectNodeContents(n); r = g.getBoundingClientRect(); }
+        if (!r.height) continue;
+        for (const [y, where] of [[r.top, 'before'], [r.bottom, 'after']]) { const d = Math.abs(e.clientY - y); if (!best || d < best.d) best = { d, y, where, n }; }
+      }
+      target = best;
+      const rr = root.getBoundingClientRect();
+      if (best) { marker.hidden = best.y < a.top || best.y > a.bottom; marker.style.left = `${rr.left + 4}px`; marker.style.width = `${rr.width - 8}px`; marker.style.top = `${best.y - 2}px`; }
+    };
+    const up = () => {
+      area.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      marker?.remove(); marker = null;
+      img.classList.remove('moving');
+      if (moving && target && target.n !== img) { target.where === 'before' ? target.n.before(img) : target.n.after(img); changed(); }
+      if (moving) requestAnimationFrame(place);
+    };
+    area.setPointerCapture?.(ev.pointerId);
+    area.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
   const tblBtn = btn('표', '표 넣기 (2×2로 시작, 표 안에서 행·열을 늘립니다)', insertTable);
   const lightTable = () => { const inT = !!cellOf(); tblBar.hidden = !inT; tblBtn.disabled = inT; };
   const detailBtn = btn('아래 디테일', '지정한 글자 바로 아래 줄에 맞춰 적기. 불이 켜져 있을 때 다시 누르면 맨 왼쪽부터 적습니다.', detail);
@@ -235,7 +346,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     btn('기본', '서식 지우기', () => cmd('removeFormat')),
     h('span', { class: 'ed-gap' }),
     btn('사진', '사진 넣기', () => fileInput.click()),
-    tblBtn, tblBar,
+    tblBtn, tblBar, imgBar,
     btn('그림', '그림 칸 넣기', () => insertBlock(`<div class="inkblk" data-ink="blk:${rid()}" contenteditable="false"></div><div><br></div>`)),
     fileInput);
   area.addEventListener('keydown', (ev) => {
@@ -251,17 +362,18 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     caretIn(cells[i]);
   });
   area.addEventListener('paste', (ev) => { ev.preventDefault(); document.execCommand('insertText', false, (ev.clipboardData || window.clipboardData).getData('text/plain')); });
-  const onSel = () => { if (!area.isConnected) { if (seen) document.removeEventListener('selectionchange', onSel); return; } seen = true; lightDetail(); lightTable(); };
+  const onSel = () => { if (!area.isConnected) { if (seen) { document.removeEventListener('selectionchange', onSel); pickImg(null); } return; } seen = true; lightDetail(); lightTable(); if (selImg && !selImg.isConnected) pickImg(null); };
   let seen = false;
   document.addEventListener('selectionchange', onSel);
   padTables();
   const el = h('div', { class: 'editor' }, bar, area);
   return {
-    el, area,
+    el, area, insertBlock,
     isEmpty: () => !area.textContent.trim() && !area.querySelector('img,.inkblk'),
+    close: () => pickImg(null),
     value: () => {
       const clone = area.cloneNode(true);
-      clone.querySelectorAll('img[data-ph]').forEach((i) => i.removeAttribute('src'));
+      clone.querySelectorAll('img[data-ph], img[data-qi]').forEach((i) => i.removeAttribute('src'));
       // 표 앞뒤에 커서용으로 둔 빈 줄은 저장하지 않는다.
       const blank = (n) => n && n.nodeType === 1 && n.tagName === 'DIV' && !n.textContent && !n.querySelector('img,.inkblk,table') && !n.getAttribute('style');
       if (blank(clone.lastChild) && clone.lastChild.previousSibling?.tagName === 'TABLE') clone.lastChild.remove();

@@ -275,3 +275,19 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .nb-insrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 @media (max-width: 699px) { .nrow, .nb-insrow { grid-template-columns: 1fr; } }
 .mblk-head .ghost, .mblk-head strong { white-space: nowrap; flex: none; } .nb-where { flex: 0 1 auto; }
+/* 자동완성 목록 */
+.sh-ac { position: fixed; z-index: 60; max-width: 320px; overflow-y: auto; -webkit-overflow-scrolling: touch; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.18); padding: 3px; }
+.sh-ac[hidden] { display: none; }
+.sh-ac-item { display: block; width: 100%; text-align: left; min-height: 34px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; font-size: 14px; font-weight: 400; color: var(--ink); }
+.sh-ac-item:hover, .sh-ac-item:active { background: var(--accent-soft); }
+/* 메모 안의 이미지 */
+.shotwrap, .shot { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.memo-text img[data-al=c], .ed-area img[data-al=c] { margin-left: auto; margin-right: auto; }
+.memo-text img[data-al=r], .ed-area img[data-al=r] { margin-left: auto; margin-right: 0; }
+.ed-area img { cursor: pointer; -webkit-touch-callout: none; -webkit-user-drag: none; }
+.ed-area img.sel { outline: 2px solid var(--accent); outline-offset: 1px; touch-action: none; cursor: grab; }
+.ed-area img.moving { opacity: .5; }
+.img-grip { position: fixed; z-index: 55; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); border: 3px solid #fff; box-shadow: 0 1px 5px rgba(0,0,0,.35); touch-action: none; cursor: nwse-resize; }
+.img-grip[hidden] { display: none; }
+.img-marker { position: fixed; z-index: 55; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+.img-marker[hidden] { display: none; }

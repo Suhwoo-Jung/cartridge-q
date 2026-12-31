@@ -6,7 +6,7 @@ import { buildPack, planPacks } from './pack.js';
 import { CONFIG } from './config.js';
 import { $, h, toast, toastOff, modal, ask, askText, sheet, fmtBytes, fmtDate, saveFile } from './ui.js';
 import { Tool, setTool, attachInk, undoInk, refreshInk } from './ink.js';
-import { isRich, richEditor, memoToHtml, memoToText, joinMemo, hydrate } from './editor.js';
+import { isRich, richEditor, memoToHtml, memoToText, joinMemo, hydrate, richOf } from './editor.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const SOURCES = ['UW', 'Amboss', 'CMS', 'NBME'];
@@ -22,6 +22,7 @@ const U = {
 };
 const L = Object.assign({ side: 280, frac: 0.5, exp: 34, sideHidden: false }, JSON.parse(localStorage.getItem('cq_layout') || '{}'));
 let flushMemo = null;
+let curEd = null; // 오른쪽 메모 입력칸(지금 열려 있는 것)
 let io = null;
 
 // ---------- 공통 ----------
@@ -151,11 +152,11 @@ function undoSel() {
 }
 
 // 길게 누르기: 0.45초 동안 거의 움직이지 않으면 실행한다.
-function longPress(el, fn) {
+function longPress(el, fn, allow = null) {
   let timer = null, fired = false, sx = 0, sy = 0;
   const cancel = () => { clearTimeout(timer); timer = null; };
   el.addEventListener('pointerdown', (ev) => {
-    if (ev.button > 0) return;
+    if (ev.button > 0 || (allow && !allow(ev))) return;
     fired = false; sx = ev.clientX; sy = ev.clientY;
     timer = setTimeout(() => { fired = true; if (navigator.vibrate) navigator.vibrate(10); fn(); }, 450);
   });
@@ -163,7 +164,7 @@ function longPress(el, fn) {
   el.addEventListener('pointerup', cancel);
   el.addEventListener('pointercancel', cancel);
   el.addEventListener('pointerleave', cancel);
-  el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (!fired) { fired = true; cancel(); fn(); } });
+  el.addEventListener('contextmenu', (ev) => { ev.preventDefault(); if (allow && !allow(ev)) return; if (!fired) { fired = true; cancel(); fn(); } });
   el.addEventListener('click', (ev) => { if (fired) { ev.stopImmediatePropagation(); ev.preventDefault(); fired = false; } }, true);
 }
 
@@ -535,8 +536,30 @@ function imgWrap(q, im, alt, urls, lazy) {
     img.src = u;
     attachInk(wrap, `img:${q.src}:${im.src}`);
   });
+  // 길게 누르면 이 이미지를 메모에 넣는다. 펜슬로 표시하는 중에는 끼어들지 않는다.
+  longPress(wrap, () => imgToMemo(q, im), (ev) => ev.pointerType !== 'pen' && !(Tool.mode !== 'off' && Tool.finger));
   if (lazy && io) { wrap._load = load; io.observe(wrap); } else load();
   return wrap;
+}
+
+// 문제·해설 이미지를 그 문제의 메모에 넣는다. 사본을 만들지 않고 원래 이미지를 가리키므로 용량이 늘지 않는다.
+async function imgToMemo(q, im) {
+  const key = q.key;
+  const pick = await sheet(`${q.src} ${q.id} 이미지`, [{ id: 'memo', label: '이 이미지를 이 문제의 메모에 넣기' }]);
+  if (pick !== 'memo') return;
+  const html = `<img data-qi="${q.src}|${im.src}">`;
+  await act(async () => {
+    if (curEd && curEd.m.t === 'q' && curEd.m.k === key && curEd.ed.area.isConnected) {
+      curEd.ed.insertBlock(`${html}<div><br></div>`);
+      toast('메모 입력칸에 넣었습니다. 이미지를 누르면 크기와 위치를 바꿀 수 있습니다. 다 되면 저장하세요.', 6000);
+      return;
+    }
+    await leaveField();
+    await st.op(['q', key, { memo: joinMemo(rec(key).memo || '', richOf(html)) }]);
+    toast('이 문제의 메모 끝에 넣었습니다. 메모의 "고치기"에서 이미지를 누르면 크기와 위치를 바꿀 수 있습니다.', 6000);
+    renderTop(); refreshCard(key);
+    if (U.cur === key) { renderRecMemo(); renderRecInput(); }
+  });
 }
 
 function cardFoot(key) {
@@ -768,6 +791,7 @@ function renderRecMemo() {
 function renderRecInput(focus = false) {
   const box = $('#rec .rec-input');
   if (!box) return;
+  if (curEd) { curEd.ed.close(); curEd = null; }
   const targets = memoTargets();
   if (!targets.length) { box.replaceChildren(); return; }
   let m = U.edit ? targets.find((x) => x.e === U.edit.e && x.k === U.edit.k) : targets.find((x) => x.t === U.target);
@@ -783,6 +807,7 @@ function renderRecInput(focus = false) {
     return true;
   };
   flushMemo = save;
+  curEd = { ed, m };
   const finish = () => act(async () => { await save(); U.edit = null; renderTop(); renderRecMemo(); renderRecInput(); if (m.t === 'q') refreshCard(m.k); });
   box.replaceChildren(
     h('div', { class: 'input-head' },
@@ -1078,11 +1103,63 @@ async function setGreen(keys, on) {
   return l.length;
 }
 
+// 자동완성 목록. 기기 기본 자동완성(datalist)은 아이패드에서 늦게 닫히고 입력을 막아서, 가벼운 자체 목록을 쓴다.
+// 목록은 제안만 한다: 글자를 치는 것을 막지 않고, 맞는 이름이 없으면 바로 사라지며, 눌러야만 들어간다.
+const AC = { box: null, input: null, names: [], onPick: null };
+function acHide() { if (AC.box) AC.box.hidden = true; AC.input = null; }
+function acShow(input, names, onPick) {
+  if (!AC.box) {
+    AC.box = h('div', { class: 'sh-ac', role: 'listbox', hidden: true });
+    document.body.append(AC.box);
+    window.addEventListener('scroll', (ev) => { if (AC.input && !AC.box.contains(ev.target)) acPlace(); }, true);
+    window.addEventListener('resize', acHide);
+  }
+  AC.input = input; AC.names = names; AC.onPick = onPick;
+  acFilter();
+}
+function acPlace() {
+  if (!AC.input || !AC.input.isConnected) { acHide(); return; }
+  const r = AC.input.getBoundingClientRect();
+  const vv = window.visualViewport;
+  const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  const room = bottom - r.bottom - 8;
+  AC.box.style.left = `${Math.max(4, Math.min(r.left, window.innerWidth - 228))}px`;
+  AC.box.style.minWidth = `${Math.max(r.width, 150)}px`;
+  if (room < 120 && r.top > 200) { AC.box.style.top = ''; AC.box.style.bottom = `${window.innerHeight - r.top + 2}px`; AC.box.style.maxHeight = `${Math.min(260, r.top - 8)}px`; }
+  else { AC.box.style.bottom = ''; AC.box.style.top = `${r.bottom + 2}px`; AC.box.style.maxHeight = `${Math.max(96, Math.min(260, room))}px`; }
+}
+function acFilter() {
+  const input = AC.input;
+  if (!input) return;
+  const v = input.value.trim().toLowerCase();
+  const pre = [], mid = [];
+  for (const n of AC.names) {
+    const l = String(n).toLowerCase();
+    if (v && l === v) continue;
+    if (!v || l.startsWith(v)) pre.push(n); else if (l.includes(v)) mid.push(n);
+    if (pre.length >= 40) break;
+  }
+  const list = [...pre, ...mid].slice(0, 40);
+  if (!list.length) { AC.box.hidden = true; return; }
+  AC.box.replaceChildren(...list.map((n) => h('button', { type: 'button', class: 'sh-ac-item', role: 'option', tabindex: '-1',
+    onpointerdown: (ev) => ev.preventDefault(), onmousedown: (ev) => ev.preventDefault(),
+    onclick: () => { const f = AC.onPick; acHide(); f(n); } }, n)));
+  AC.box.hidden = false;
+  AC.box.scrollTop = 0;
+  acPlace();
+}
+
 function pathInputs(values, onDone, hl = () => false) {
   const inputs = LEVELS.map((label, i) => h('input', {
-    class: `sh-in ${i === 0 ? 'sh-f' : ''} ${hl(i) ? 'hl' : ''}`, value: values[i] || '', placeholder: label, 'aria-label': label, list: 'sh-dl', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false',
-    onfocus: () => { const up = inputs.slice(0, i).map((x) => x.value.trim()); const names = up.every(Boolean) ? kidsByNames(up).map((n) => n.name) : [...new Set(nodesAtDepth(i).filter((n) => up.every((v, j) => !v || same(v, n.path[j]))).map((n) => n.path[i]))].sort(natural); $('#sh-dl')?.replaceChildren(...names.map((v) => h('option', { value: v }))); },
-    onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } },
+    class: `sh-in ${i === 0 ? 'sh-f' : ''} ${hl(i) ? 'hl' : ''}`, value: values[i] || '', placeholder: label, 'aria-label': label, autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off', spellcheck: 'false',
+    onfocus: (ev) => {
+      const up = inputs.slice(0, i).map((x) => x.value.trim());
+      const names = up.every(Boolean) ? kidsByNames(up).map((n) => n.name) : [...new Set(nodesAtDepth(i).filter((n) => up.every((v, j) => !v || same(v, n.path[j]))).map((n) => n.path[i]))].sort(natural);
+      acShow(ev.target, names, (name) => { ev.target.value = name; const next = inputs[i + 1]; if (next) next.focus(); else ev.target.blur(); });
+    },
+    oninput: (ev) => { if (AC.input === ev.target) acFilter(); },
+    onblur: (ev) => { if (AC.input === ev.target) acHide(); },
+    onkeydown: (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ev.target.blur(); } else if (ev.key === 'Escape') acHide(); },
   }));
   const box = h('span', { class: 'sh-path' }, inputs);
   let last = JSON.stringify(inputs.map((x) => x.value.trim()));
@@ -1269,7 +1346,6 @@ function sheetView() {
   }
 
   return h('div', { class: 'shv' },
-    h('datalist', { id: 'sh-dl' }),
     h('div', { class: 'list-head' },
       h('h2', null, '분류표', h('span', { class: 'count' }, ` 전체 ${keys.length}문항 중 ${done}문항 분류됨`)),
       sheetModeSeg(),
@@ -1513,7 +1589,6 @@ function orderView() {
   }
   const keysAll = allKeys();
   return h('div', { class: 'shv orv' },
-    h('datalist', { id: 'sh-dl' }),
     h('div', { class: 'list-head' },
       h('h2', null, '분류표', h('span', { class: 'count' }, ` 분류된 ${keysAll.filter((k) => nodeOf(k)).length}문항 (내 분류 순서)`)),
       sheetModeSeg(),
