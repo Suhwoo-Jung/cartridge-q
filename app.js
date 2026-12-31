@@ -547,10 +547,10 @@ async function imgToMemo(q, im) {
   const key = q.key;
   const pick = await sheet(`${q.src} ${q.id} 이미지`, [{ id: 'memo', label: '이 이미지를 이 문제의 메모에 넣기' }]);
   if (pick !== 'memo') return;
-  const html = `<img data-qi="${q.src}|${im.src}" data-k="${newImgKey()}">`;
+  const html = `<img data-qi="${q.src}|${im.src}" data-k="${newImgKey()}" data-in="1" style="width:40%">`;
   await act(async () => {
     if (curEd && curEd.m.t === 'q' && curEd.m.k === key && curEd.ed.area.isConnected) {
-      curEd.ed.insertBlock(`${html}<div><br></div>`);
+      curEd.ed.insertBlock(html);
       toast('메모 입력칸에 넣었습니다. 이미지를 누르면 크기와 위치를 바꿀 수 있습니다. 다 되면 저장하세요.', 6000);
       return;
     }

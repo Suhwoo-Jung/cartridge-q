@@ -131,7 +131,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
       const id = rid();
       await st.putBlob(id, await shrink(f));
       await st.op(['p', id, { owner, del: 0 }]);
-      insertBlock(`<img data-ph="${id}" data-k="${rid()}"><div><br></div>`);
+      insertBlock(`<img data-ph="${id}" data-k="${rid()}" data-in="1" style="width:40%">`);
     }
     ev.target.value = '';
   } });
