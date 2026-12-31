@@ -292,3 +292,10 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .img-marker { position: fixed; z-index: 55; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .img-marker[hidden] { display: none; }
 .nrow .memo-text img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+/* 글자처럼 놓는 이미지와 이미지 위 필기 */
+.memo-text img[data-in], .ed-area img[data-in] { display: inline-block; vertical-align: middle; margin: 2px 3px; }
+.imgink { position: relative; display: block; width: fit-content; max-width: 100%; margin: 4px 0; }
+.imgink[data-al=c] { margin-left: auto; margin-right: auto; } .imgink[data-al=r] { margin-left: auto; margin-right: 0; }
+.imgink[data-in] { display: inline-block; vertical-align: middle; margin: 2px 3px; }
+.memo-text .imgink > img { display: block; margin: 0; max-width: 100%; } .memo-text .imgink.w > img { width: 100% !important; }
+.img-marker.v { width: 4px; }

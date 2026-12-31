@@ -6,7 +6,7 @@ import { buildPack, planPacks } from './pack.js';
 import { CONFIG } from './config.js';
 import { $, h, toast, toastOff, modal, ask, askText, sheet, fmtBytes, fmtDate, saveFile } from './ui.js';
 import { Tool, setTool, attachInk, undoInk, refreshInk } from './ink.js';
-import { isRich, richEditor, memoToHtml, memoToText, joinMemo, hydrate, richOf } from './editor.js';
+import { isRich, richEditor, memoToHtml, memoToText, joinMemo, hydrate, richOf, newImgKey } from './editor.js';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J'];
 const SOURCES = ['UW', 'Amboss', 'CMS', 'NBME'];
@@ -547,7 +547,7 @@ async function imgToMemo(q, im) {
   const key = q.key;
   const pick = await sheet(`${q.src} ${q.id} 이미지`, [{ id: 'memo', label: '이 이미지를 이 문제의 메모에 넣기' }]);
   if (pick !== 'memo') return;
-  const html = `<img data-qi="${q.src}|${im.src}">`;
+  const html = `<img data-qi="${q.src}|${im.src}" data-k="${newImgKey()}">`;
   await act(async () => {
     if (curEd && curEd.m.t === 'q' && curEd.m.k === key && curEd.ed.area.isConnected) {
       curEd.ed.insertBlock(`${html}<div><br></div>`);
@@ -1733,7 +1733,7 @@ async function sendImage(note, b, field, idx) {
   const doc = new DOMParser().parseFromString(`<body>${memoToHtml(blkGet(b, field))}</body>`, 'text/html');
   const img = doc.body.querySelectorAll('img')[idx];
   if (!img) return;
-  const html = img.outerHTML;
+  let html = img.outerHTML;
   const to = await sheet('이 이미지를 어디로 보낼까요?', [
     field !== 'left' ? { id: 'left', label: '이 줄의 왼쪽 칸으로' } : { id: 'right', label: b.kind === 'q' ? '이 줄 오른쪽 블럭의 덧메모로' : '이 줄의 오른쪽 글로' },
     { id: 'newL', label: '바로 아래 새 줄의 왼쪽 글로' },
@@ -1744,6 +1744,8 @@ async function sendImage(note, b, field, idx) {
     { id: 'copy', label: '그대로 두기 (복사)' },
     { id: 'move', label: linked ? '원래 자리에서 빼기 (문제의 원래 메모에서도 빠집니다)' : '원래 자리에서 빼기 (옮기기)' }]);
   if (!how) return;
+  // 복사본은 필기 판을 따로 갖는다. 옮길 때는 필기도 함께 간다.
+  if (how === 'copy') { const c = img.cloneNode(true); c.dataset.k = newImgKey(); html = c.outerHTML; }
   const sets = [];
   if (to === 'left') sets.push(blkSet(b, 'left', joinMemo(b.left || '', richOf(html))));
   else if (to === 'right') { const f = b.kind === 'q' ? 'add' : 'memo'; sets.push(blkSet(b, f, joinMemo(b[f] || '', richOf(html)))); }

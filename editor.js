@@ -6,7 +6,7 @@ import { h, memoHtml } from './ui.js';
 import { attachInk } from './ink.js';
 
 const RICH = '\u0002';
-const SYMBOLS = ['↳', '•', '→', '⇒', '↑', '↓', '↔', '∴', '±', '≥', '≤', 'Δ', '※'];
+const SYMBOLS = ['↳', '•', '→', '←', '⇒', '↑', '↓', '↔', '∴', '±', '≥', '≤', 'Δ', '※'];
 const OK_TAGS = new Set(['DIV', 'P', 'BR', 'B', 'STRONG', 'I', 'EM', 'U', 'SPAN', 'FONT', 'IMG', 'UL', 'OL', 'LI', 'TABLE', 'TBODY', 'TR', 'TD', 'TH']);
 
 export const isRich = (m) => typeof m === 'string' && m.startsWith(RICH);
@@ -42,6 +42,8 @@ export function sanitize(html) {
         else if (qi && /^[^"<>|]+\|[^"<>|]+$/.test(qi)) keep['data-qi'] = qi;
         else { el.remove(); continue; }
         if (el.dataset.al === 'c' || el.dataset.al === 'r') keep['data-al'] = el.dataset.al;
+        if (el.dataset.in === '1') keep['data-in'] = '1';
+        if (/^[\w:-]{4,60}$/.test(el.dataset.k || '')) keep['data-k'] = el.dataset.k;
       }
       if (el.tagName === 'DIV' && el.dataset.ink) { keep['data-ink'] = el.dataset.ink; keep.class = 'inkblk'; keep.contenteditable = 'false'; }
       else if (el.classList.contains('green')) keep.class = 'green';
@@ -85,6 +87,20 @@ export function hydrate(root, urls) {
       img.src = u;
     });
   }
+  // 저장된 메모의 이미지에는 펜슬 필기 판을 얹는다. 고치는 중인 입력칸에서는 얹지 않는다(글 편집과 부딪치지 않게).
+  if (root.getAttribute('contenteditable') !== 'true') {
+    for (const img of root.querySelectorAll('img[data-k]')) {
+      if (img.parentNode.classList?.contains('imgink')) continue;
+      const wrap = document.createElement('span');
+      wrap.className = 'imgink';
+      if (img.dataset.al) wrap.dataset.al = img.dataset.al;
+      if (img.dataset.in) wrap.dataset.in = '1';
+      if (img.style.width) { wrap.style.width = img.style.width; wrap.classList.add('w'); }
+      img.replaceWith(wrap);
+      wrap.append(img);
+      attachInk(wrap, `mi:${img.dataset.k}`);
+    }
+  }
   for (const b of root.querySelectorAll('div.inkblk[data-ink]')) {
     if (!b.querySelector('canvas')) attachInk(b, b.dataset.ink);
   }
@@ -99,6 +115,7 @@ async function shrink(file) {
   return blob.arrayBuffer();
 }
 
+export const newImgKey = () => rid();
 const rid = () => `${S.dev}${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
 
 export function richEditor({ html = '', placeholder = '', owner = '', urls = null, label = '메모 입력' }) {
@@ -114,7 +131,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
       const id = rid();
       await st.putBlob(id, await shrink(f));
       await st.op(['p', id, { owner, del: 0 }]);
-      insertBlock(`<img data-ph="${id}"><div><br></div>`);
+      insertBlock(`<img data-ph="${id}" data-k="${rid()}"><div><br></div>`);
     }
     ev.target.value = '';
   } });
@@ -250,6 +267,8 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     document.addEventListener('pointerdown', offTap, true);
     selImg.classList.add('sel');
     selImg.draggable = false;
+    if (!selImg.dataset.k) selImg.dataset.k = rid();
+    lightImg();
     if (!grip) {
       grip = h('div', { class: 'img-grip', title: '끌어서 크기 바꾸기' });
       document.body.append(grip);
@@ -280,10 +299,18 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     else { const l = slots(root, null); const t = l[l.indexOf(selImg) + dir]; if (!t) return; dir < 0 ? t.before(selImg) : t.after(selImg); }
     selImg.scrollIntoView({ block: 'nearest' }); place(); changed();
   };
+  // 글자처럼: 이미지를 줄 안의 글자 하나처럼 놓는다. 글 사이에 끼우거나 한 줄에 여러 장을 나란히 둘 수 있다.
+  const inBtn = btn('글자처럼', '글자처럼 줄 안에 놓기 (한 줄에 여러 장을 나란히 둘 수 있습니다). 다시 누르면 한 줄을 통째로 차지합니다.', () => {
+    if (!selImg) return;
+    if (selImg.dataset.in) delete selImg.dataset.in;
+    else { selImg.dataset.in = '1'; delete selImg.dataset.al; if (!selImg.style.width) selImg.style.width = '40%'; }
+    lightImg(); place(); changed();
+  });
+  const lightImg = () => { const on = !!(selImg && selImg.dataset.in); inBtn.classList.toggle('on', on); inBtn.setAttribute('aria-pressed', String(on)); };
   const imgBar = h('span', { class: 'ed-tbl ed-img', hidden: true },
     btn('작게', '이미지 작게', () => imgSize(-10)), btn('크게', '이미지 크게', () => imgSize(10)),
     btn('왼쪽', '왼쪽에 붙이기', () => imgAlign('')), btn('가운데', '가운데에 놓기', () => imgAlign('c')), btn('오른쪽', '오른쪽에 붙이기', () => imgAlign('r')),
-    btn('위로', '한 줄 위로 옮기기', () => imgStep(-1)), btn('아래로', '한 줄 아래로 옮기기', () => imgStep(1)),
+    inBtn, btn('위로', '한 줄 위로 옮기기', () => imgStep(-1)), btn('아래로', '한 줄 아래로 옮기기', () => imgStep(1)),
     btn('이미지 지우기', '메모에서 이 이미지 지우기', () => { if (!selImg) return; const x = selImg; pickImg(null); x.remove(); changed(); }));
   area.addEventListener('click', (ev) => { pickImg(ev.target.tagName === 'IMG' ? ev.target : null); });
   area.addEventListener('scroll', () => { if (selImg) place(); });
@@ -296,8 +323,31 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     const root = rootOf(img);
     const sx = ev.clientX, sy = ev.clientY;
     let moving = false, target = null;
+    const caretAt = (x, y) => {
+      let r = null;
+      if (document.caretRangeFromPoint) r = document.caretRangeFromPoint(x, y);
+      else if (document.caretPositionFromPoint) { const c = document.caretPositionFromPoint(x, y); if (c) { r = document.createRange(); r.setStart(c.offsetNode, c.offset); r.collapse(true); } }
+      if (!r || !area.contains(r.startContainer) || r.startContainer === img) return null;
+      const host = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentNode;
+      if (host.closest('.inkblk')) return null;
+      return r;
+    };
     const move = (e) => {
       if (!moving && Math.hypot(e.clientX - sx, e.clientY - sy) < 8) return;
+      if (img.dataset.in) {
+        if (!moving) { moving = true; img.classList.add('moving'); marker = h('div', { class: 'img-marker v' }); document.body.append(marker); }
+        const a0 = area.getBoundingClientRect();
+        if (e.clientY < a0.top + 24) area.scrollTop -= 10; else if (e.clientY > a0.bottom - 24) area.scrollTop += 10;
+        const r = caretAt(e.clientX, e.clientY);
+        target = r ? { range: r } : null;
+        marker.hidden = !r;
+        if (r) {
+          let b = r.getClientRects()[0];
+          if (!b) { const n = r.startContainer.nodeType === 1 ? r.startContainer : r.startContainer.parentNode; const nb = n.getBoundingClientRect(); b = { left: nb.left + 2, top: nb.top, height: Math.max(18, Math.min(nb.height, 28)) }; }
+          marker.style.left = `${b.left - 2}px`; marker.style.top = `${b.top}px`; marker.style.height = `${Math.max(18, b.height)}px`; marker.style.width = '';
+        }
+        return;
+      }
       if (!moving) { moving = true; img.classList.add('moving'); marker = h('div', { class: 'img-marker' }); document.body.append(marker); }
       const a = area.getBoundingClientRect();
       if (e.clientY < a.top + 24) area.scrollTop -= 10; else if (e.clientY > a.bottom - 24) area.scrollTop += 10;
@@ -317,7 +367,8 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
       area.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
       marker?.remove(); marker = null;
       img.classList.remove('moving');
-      if (moving && target && target.n !== img) { target.where === 'before' ? target.n.before(img) : target.n.after(img); changed(); }
+      if (moving && target && target.range) { target.range.insertNode(img); area.normalize(); changed(); }
+      else if (moving && target && target.n !== img) { target.where === 'before' ? target.n.before(img) : target.n.after(img); changed(); }
       if (moving) requestAnimationFrame(place);
     };
     area.setPointerCapture?.(ev.pointerId);
@@ -366,6 +417,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
   let seen = false;
   document.addEventListener('selectionchange', onSel);
   padTables();
+  for (const im of area.querySelectorAll('img:not([data-k])')) im.dataset.k = rid();
   const el = h('div', { class: 'editor' }, bar, area);
   return {
     el, area, insertBlock,
