@@ -1698,12 +1698,18 @@ function noteView() {
         isQ ? { id: 'cut', label: '원본과 떼어 노트 전용 글로 바꾸기' } : null,
         isQ && q ? { id: 'open', label: '문제 보기' } : null,
         S.ent.k.get(`b:${b.id}`)?.d?.length ? { id: 'ink', label: '이 블럭 위의 펜 필기 지우기' } : null,
-        { id: 'del', label: '노트에서 빼기', danger: true }].filter(Boolean));
+].filter(Boolean));
       if (a === 'add') editMemo('덧메모', b.add || '', `t:${note.id}`, async (v) => { if (v !== (b.add || '')) await st.op(['b', b.id, { add: v }]); again(); });
       else if (a === 'cut') { if (await ask('원본과 떼기', '이 블럭을 지금 내용 그대로 노트 전용 글로 바꿉니다. 이후에는 문제 메모를 고쳐도 이 블럭은 바뀌지 않고, 이 블럭을 고쳐도 문제 메모는 그대로입니다.', '떼기')) { await st.op(['b', b.id, { kind: 'c', memo }]); again(); } }
       else if (a === 'open') openQuestion(b.q);
       else if (a === 'ink') { await st.op(['k', `b:${b.id}`, { d: [] }]); again(); }
-      else if (a === 'del') { await st.op(['b', b.id, { del: 1 }]); toast(isQ ? '노트에서 뺐습니다. 문제의 메모는 그대로 있습니다.' : '노트에서 뺐습니다.'); again(); }
+    });
+    // 노트에서만 지운다. 문제에 적힌 원래 메모(분류표, 3분할 화면)는 건드리지 않는다.
+    const drop = () => act(async () => {
+      if (!isQ && !(await ask('블럭 삭제', '이 글은 이 노트에만 있어서, 지우면 내용도 사라집니다. 지울까요?', '삭제'))) return;
+      await st.op(['b', b.id, { del: 1 }]);
+      toast(isQ ? '이 노트에서만 지웠습니다. 문제의 원래 메모는 그대로 있습니다.' : '블럭을 지웠습니다.', 5000);
+      again();
     });
     const body = h('div', { class: 'nb-body' },
       memo ? memoBody(memo, U.urls) : h('p', { class: 'hint' }, isQ ? '이 문제의 메모가 지금은 비어 있습니다.' : '(빈 글)'),
@@ -1716,6 +1722,7 @@ function noteView() {
         isQ && nodeOf(b.q) ? h('span', { class: 'count nb-where' }, st.nodePath(nodeOf(b.q)).join(' › ')) : null,
         h('span', { class: 'grow' }),
         h('button', { class: 'ghost', onclick: edit }, '고치기'),
+        h('button', { class: 'ghost nb-del', title: '이 노트에서 블럭 삭제 (문제의 원래 메모는 남습니다)', onclick: drop }, '삭제'),
         h('button', { class: 'ghost', 'aria-label': '블럭 더 보기', onclick: more }, '⋯')),
       body);
     attachInk(body, `b:${b.id}`);

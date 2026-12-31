@@ -258,3 +258,9 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .nb-ins:hover, .nb-ins:focus-visible { opacity: 1; }
 .mm-out { min-height: 34px; }
 .ed-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+/* 메모 안의 표 */
+.ed-area table, .memo-text table { border-collapse: collapse; table-layout: fixed; width: 100%; margin: 6px 0; }
+.ed-area td, .ed-area th, .memo-text td, .memo-text th { border: 1px solid var(--quiet); padding: 4px 6px; vertical-align: top; min-width: 2em; word-break: break-word; }
+.ed-area td:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ed-tbl { display: inline-flex; gap: 3px; padding-left: 3px; border-left: 2px solid var(--accent); } .ed-tbl[hidden] { display: none; }
+.nb-del { color: var(--no); }
