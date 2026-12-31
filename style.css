@@ -291,3 +291,4 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .img-grip[hidden] { display: none; }
 .img-marker { position: fixed; z-index: 55; height: 4px; border-radius: 2px; background: var(--accent); pointer-events: none; }
 .img-marker[hidden] { display: none; }
+.nrow .memo-text img { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

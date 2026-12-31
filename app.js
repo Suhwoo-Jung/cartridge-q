@@ -1726,6 +1726,41 @@ async function addComment(note, beforeId, side = 'right') {
     renderTop(); renderMain();
   });
 }
+// 이론 노트 안에서 이미지 보내기. 블럭의 글 종류: memo(본문; 문제 블럭이면 문제의 원래 메모), add(덧메모), left(왼쪽 칸).
+const blkGet = (b, f) => (f === 'memo' && b.kind === 'q' ? rec(b.q).memo || '' : b[f] || '');
+const blkSet = (b, f, v) => (f === 'memo' && b.kind === 'q' ? ['q', b.q, { memo: v }] : ['b', b.id, { [f]: v }]);
+async function sendImage(note, b, field, idx) {
+  const doc = new DOMParser().parseFromString(`<body>${memoToHtml(blkGet(b, field))}</body>`, 'text/html');
+  const img = doc.body.querySelectorAll('img')[idx];
+  if (!img) return;
+  const html = img.outerHTML;
+  const to = await sheet('이 이미지를 어디로 보낼까요?', [
+    field !== 'left' ? { id: 'left', label: '이 줄의 왼쪽 칸으로' } : { id: 'right', label: b.kind === 'q' ? '이 줄 오른쪽 블럭의 덧메모로' : '이 줄의 오른쪽 글로' },
+    { id: 'newL', label: '바로 아래 새 줄의 왼쪽 글로' },
+    { id: 'newR', label: '바로 아래 새 줄의 오른쪽 글로' }]);
+  if (!to) return;
+  const linked = field === 'memo' && b.kind === 'q';
+  const how = await sheet('원래 자리의 이미지는 어떻게 할까요?', [
+    { id: 'copy', label: '그대로 두기 (복사)' },
+    { id: 'move', label: linked ? '원래 자리에서 빼기 (문제의 원래 메모에서도 빠집니다)' : '원래 자리에서 빼기 (옮기기)' }]);
+  if (!how) return;
+  const sets = [];
+  if (to === 'left') sets.push(blkSet(b, 'left', joinMemo(b.left || '', richOf(html))));
+  else if (to === 'right') { const f = b.kind === 'q' ? 'add' : 'memo'; sets.push(blkSet(b, f, joinMemo(b[f] || '', richOf(html)))); }
+  else {
+    const list = noteBlocks(note).map((x) => x.id);
+    const id = newId('b');
+    list.splice(list.indexOf(b.id) + 1, 0, id);
+    list.forEach((bid, j) => {
+      if (bid === id) sets.push(['b', id, to === 'newL' ? { note, kind: 'c', memo: '', left: richOf(html), ord: j + 1, del: 0 } : { note, kind: 'c', memo: richOf(html), ord: j + 1, del: 0 }]);
+      else if (S.ent.b.get(bid).ord !== j + 1) sets.push(['b', bid, { ord: j + 1 }]);
+    });
+  }
+  if (how === 'move') { img.remove(); sets.push(blkSet(b, field, doc.body.textContent.trim() || doc.body.querySelector('img,.inkblk,table') ? richOf(doc.body.innerHTML) : '')); }
+  await st.op(...sets);
+  toast(how === 'move' ? '이미지를 옮겼습니다.' : '이미지를 복사해 넣었습니다.');
+  renderTop(); renderMain();
+}
 async function orderBlocks(note, ids, beforeId) {
   const list = noteBlocks(note).map((b) => b.id).filter((x) => !ids.includes(x));
   let i = beforeId ? list.indexOf(beforeId) : -1;
@@ -1802,6 +1837,10 @@ function noteView() {
         h('button', { class: 'ghost nb-del', title: '이 노트에서 블럭 삭제 (문제의 원래 메모는 남습니다)', onclick: drop }, '삭제'),
         h('button', { class: 'ghost', 'aria-label': '블럭 더 보기', onclick: more }, '⋯')),
       body);
+    // 블럭 안의 이미지를 길게 누르면 다른 칸이나 새 글로 보낼 수 있다.
+    const hook = (root, field) => root && root.querySelectorAll('img').forEach((im, i) => longPress(im, () => act(() => sendImage(note.id, b, field, i)), (ev) => ev.pointerType !== 'pen' && !(Tool.mode !== 'off' && Tool.finger)));
+    hook(body.querySelector(':scope > .memo-text'), 'memo');
+    hook(body.querySelector(':scope > .nb-add'), 'add');
     attachInk(body, `b:${b.id}`);
     dragList(handle, blk, '.nblk[data-b]', async (el, where) => {
       const rest = blocks.map((x) => x.id).filter((x) => x !== b.id);
@@ -1814,7 +1853,7 @@ function noteView() {
     const left = h('section', { class: `nleft ${b.left ? '' : 'empty'}` },
       b.left ? h('div', { class: 'mblk-head' }, h('span', { class: 'count' }, '다른 자료'), h('span', { class: 'grow' }), h('button', { class: 'ghost', onclick: editLeft }, '고치기')) : null,
       leftBody);
-    if (b.left) attachInk(leftBody, `bl:${b.id}`);
+    if (b.left) { hook(leftBody, 'left'); attachInk(leftBody, `bl:${b.id}`); }
     rows.push(ins(b.id), h('div', { class: 'nrow' }, left, blk));
   });
   return h('div', { class: 'shv mmv ntv' },
@@ -1826,7 +1865,7 @@ function noteView() {
         h('button', { class: 'chip', onclick: newNote }, '+ 새 노트'),
         note ? h('button', { class: 'chip', onclick: () => act(async () => { const name = await askText('노트 이름 바꾸기', note.name); if (name && name !== note.name) { await st.op(['t', note.id, { name }]); again(); } }) }, '이름 바꾸기') : null,
         note ? h('button', { class: 'chip', onclick: () => act(async () => { if (!(await ask('노트 지우기', `"${note.name}" 노트를 지울까요? 문제에 적힌 메모는 그대로 남고, 이 노트에만 적은 글과 순서는 사라집니다.`, '지우기'))) return; await st.op(['t', note.id, { del: 1 }]); M.note = ''; again(); }) }, '노트 지우기') : null),
-      note ? h('p', { class: 'hint' }, '오른쪽 열은 문제 메모 블럭, 왼쪽 열은 다른 자료에서 모은 내용을 적는 칸입니다. 좌우는 한 줄로 묶여 높이가 함께 맞춰집니다. ≡를 끌거나 ▲▼로 줄 순서를 바꿉니다. 위쪽 펜 도구를 켜면 블럭 위에 겹쳐서 필기할 수 있습니다. 문제 메모 블럭은 원본과 이어져 있어 어느 쪽에서 고쳐도 같이 바뀝니다.') : null),
+      note ? h('p', { class: 'hint' }, '이미지를 길게 누르면 다른 칸이나 새 글로 보낼 수 있습니다. 오른쪽 열은 문제 메모 블럭, 왼쪽 열은 다른 자료에서 모은 내용을 적는 칸입니다. 좌우는 한 줄로 묶여 높이가 함께 맞춰집니다. ≡를 끌거나 ▲▼로 줄 순서를 바꿉니다. 위쪽 펜 도구를 켜면 블럭 위에 겹쳐서 필기할 수 있습니다. 문제 메모 블럭은 원본과 이어져 있어 어느 쪽에서 고쳐도 같이 바뀝니다.') : null),
     h('div', { class: 'sh-body mm-list nt-list' },
       !note ? h('p', { class: 'hint pad' }, '아직 이론 노트가 없습니다. "메모만 모아보기"에서 메모를 고르고 "메모로 빼기"를 누르거나, 위의 "+ 새 노트"로 빈 노트를 만드세요.') : null,
       rows,
