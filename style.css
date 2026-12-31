@@ -230,3 +230,31 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .sh-row[data-st=inc] .sh-in { background: var(--ok-soft); } .sh-row[data-st=inc] .sh-in.miss { outline: 2px dashed var(--green); outline-offset: -1px; }
 .sh-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: var(--no-soft); font-size: 13.5px; }
 .chip.green { color: var(--green); border-color: var(--green); }
+
+/* 내 분류 순서 표 · 메모 모음 · 이론 노트 */
+.sh-seg { margin-top: 8px; max-width: 560px; }
+.or-group { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); margin-top: 2px; padding: 3px 0 0; font-size: 12.5px; }
+.or-dim { color: var(--quiet); font-weight: 400; } .or-sep { color: var(--quiet); font-weight: 400; }
+.or-mv { min-height: 26px; font-size: 11.5px; padding: 0 6px; font-weight: 400; color: var(--quiet); }
+.or-h { flex: 0 0 2em; } .or-step { flex: 0 0 1.9em; min-height: 32px; padding: 0; font-size: 12px; }
+.or-src { flex: 0 0 8.5em; width: 8.5em; min-height: 32px; padding: 0 4px; text-align: left; font-size: 12px; font-weight: 400; color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.or-row, .orv .sh-group { min-width: 1000px; }
+.sh-row.dragging, .nblk.dragging { opacity: .45; }
+.sh-row.drop-before, .nblk.drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.sh-row.drop-after, .nblk.drop-after, .or-group.drop-after { box-shadow: 0 3px 0 var(--accent); }
+.askpath-row { min-width: 0; } .modal:has(.askpath) { width: min(820px, 96vw); max-width: none; }
+.mm-list { max-width: 900px; width: 100%; margin: 0 auto; }
+.mmv .sh-group { min-width: 0; }
+.mblk, .nblk { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); margin: 6px 0; }
+.mblk.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.mblk-head { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-bottom: 1px solid var(--line); min-height: 38px; }
+.mblk-head .ghost { min-height: 32px; font-size: 13px; }
+.mm-chk { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; cursor: pointer; } .mm-chk input { width: 20px; height: 20px; }
+.mm-body, .nb-body { padding: 6px 12px 8px; position: relative; }
+.nb-c { border-left: 4px solid var(--accent); } .nb-mine { color: var(--accent); }
+.nb-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nb-add { margin-top: 6px; padding: 4px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; }
+.nb-ins { display: block; width: 100%; min-height: 22px; font-size: 12px; color: var(--quiet); opacity: .45; padding: 0; font-weight: 400; }
+.nb-ins:hover, .nb-ins:focus-visible { opacity: 1; }
+.mm-out { min-height: 34px; }
+.ed-btn.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }

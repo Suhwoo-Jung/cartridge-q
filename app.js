@@ -103,6 +103,7 @@ function renderTop() {
       h('button', { class: `tool ${Tool.finger ? 'on' : ''}`, title: '손가락으로도 그리기', 'aria-pressed': Tool.finger ? 'true' : 'false', onclick: () => { Tool.finger = !Tool.finger; renderTop(); } }, '손가락')),
     h('span', { class: 'status', id: 'status' }, status),
     h('button', { class: U.view === 'sheet' ? 'primary' : '', onclick: () => act(async () => { await leaveField(); U.view = U.view === 'sheet' ? 'list' : 'sheet'; go('main'); render(); }) }, U.view === 'sheet' ? '분류표 닫기' : '분류표'),
+    h('button', { class: U.view === 'memos' ? 'primary' : '', onclick: () => act(async () => { await leaveField(); U.view = U.view === 'memos' ? 'list' : 'memos'; go('main'); render(); }) }, U.view === 'memos' ? '메모 모음 닫기' : '메모 모음'),
     h('button', { class: U.view === 'settings' ? 'primary' : '', onclick: () => act(async () => { await leaveField(); U.view = U.view === 'settings' ? 'list' : 'settings'; go('main'); render(); }) }, U.view === 'settings' ? '설정 닫기' : '동기화·설정'));
 }
 
@@ -426,22 +427,7 @@ function showTrash() {
 function groupsFor(ctx) {
   const d = D();
   const sortUw = (l) => l.filter(srcOk).sort(uwOrder);
-  if (ctx.t === 'sel') {
-    const out = [];
-    const seen = new Set();
-    const order = [];
-    const all = (parent) => { for (const n of d.kids.get(parent) || []) { order.push(n.id); all(n.id); } };
-    all('');
-    const walk = (id) => {
-      if (seen.has(id)) return;
-      seen.add(id);
-      const keys = (d.byNode.get(id) || []).filter(srcOk).sort(myOrder);
-      if (keys.length) out.push({ label: st.nodePath(id).join(' › '), keys });
-      for (const k of d.kids.get(id) || []) walk(k.id);
-    };
-    for (const id of [...U.sel].sort((a, b) => order.indexOf(a) - order.indexOf(b))) if (d.alive(id)) walk(id);
-    return out;
-  }
+  if (ctx.t === 'sel') return sections(U.sel).filter((x) => x.keys.length).map((x) => ({ label: x.path.join(' › '), keys: x.keys }));
   if (ctx.t === 'un') {
     const g = new Map();
     for (const k of d.un) {
@@ -593,8 +579,10 @@ function renderMain() {
   U.urls = [];
   if (io) io.disconnect();
   const box = $('#main');
-  document.body.classList.toggle('sheet-on', U.view === 'sheet');
+  document.body.classList.toggle('sheet-on', U.view === 'sheet' || U.view === 'memos');
   if (U.view === 'settings') { box.replaceChildren(settingsView()); return; }
+  if (U.view === 'memos') { const y = box.querySelector('.sh-body')?.scrollTop || 0; box.replaceChildren(M.tab === 'note' ? noteView() : collectView()); const b = box.querySelector('.sh-body'); if (b) b.scrollTop = y; return; }
+  if (U.view === 'sheet' && SH.mode === 'mine') { const y = box.querySelector('.sh-body')?.scrollTop || 0; box.replaceChildren(orderView()); const b = box.querySelector('.sh-body'); if (b) b.scrollTop = y; return; }
   if (U.view === 'sheet') { const y = box.querySelector('.sh-body')?.scrollTop || 0; box.replaceChildren(sheetView()); const b = box.querySelector('.sh-body'); if (b) b.scrollTop = y; return; }
   io = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && e.target._load) { const f = e.target._load; e.target._load = null; io.unobserve(e.target); f(); } }, { root: box, rootMargin: '900px 0px' });
 
@@ -1013,7 +1001,7 @@ async function makePacks(dest) {
 }
 
 // ---------- 분류표: 단행본 순서대로 한 줄에 한 문제, 분야와 Sub를 적으면 그 섹션으로 옮긴다 ----------
-const SH = { domain: '', unit: '', chapter: '', only: false, gapOnly: false, limit: 300 };
+const SH = { domain: '', unit: '', chapter: '', only: false, gapOnly: false, limit: 300, mode: 'book', top: '', olimit: 300 };
 const LEVELS = ['분야', 'Sub1', 'Sub2', 'Sub3', 'Sub4', 'Sub5'];
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 
@@ -1045,7 +1033,7 @@ async function applyPath(keys, names) {
     parent = id; fresh = true;
   }
   let moved = 0;
-  for (const k of keys) if ((nodeOf(k) || '') !== parent || fresh) { sets.push(['q', k, { node: parent }]); moved++; }
+  for (const k of keys) if ((nodeOf(k) || '') !== parent || fresh) { sets.push(['q', k, rec(k).so != null ? { node: parent, so: null } : { node: parent }]); moved++; }
   if (sets.length) await st.op(...sets);
   return { node: parent, moved, made: sets.length - moved };
 }
@@ -1284,6 +1272,7 @@ function sheetView() {
     h('datalist', { id: 'sh-dl' }),
     h('div', { class: 'list-head' },
       h('h2', null, '분류표', h('span', { class: 'count' }, ` 전체 ${keys.length}문항 중 ${done}문항 분류됨`)),
+      sheetModeSeg(),
       h('div', { class: 'sh-quick' }, h('strong', null, 'Q_ID로 바로'), ids, quick.box, h('button', { class: 'primary', onclick: go1 }, '옮기기')),
       h('div', { class: 'sh-filters' },
         pick('권', 'domain', opts(0, []), ['unit', 'chapter']),
@@ -1304,6 +1293,453 @@ function sheetView() {
       rows,
       !scope.length ? h('p', { class: 'hint pad' }, keys.length ? '조건에 맞는 문제가 없습니다.' : '아직 문제 목록이 없습니다. 노트북의 설정에서 추출 폴더를 고르면 전체 목록이 들어옵니다.') : null,
       scope.length > SH.limit ? h('button', { class: 'more', onclick: () => { SH.limit += 300; renderMain(); } }, `다음 300문항 더 보기 (남은 ${scope.length - SH.limit}문항)`) : null));
+}
+
+// ---------- 내 분류 순서 표 · 메모 모음 · 이론 노트 ----------
+// 목차 순서대로 섹션을 훑는다. roots가 없으면 전체, 있으면 그 섹션들과 그 아래.
+// 3분할 화면, 내 분류 순서 표, 메모 모음이 모두 이 순서를 쓴다.
+function sections(roots) {
+  const d = D();
+  const out = [], seen = new Set(), order = [];
+  const all = (parent) => { for (const n of d.kids.get(parent) || []) { order.push(n.id); all(n.id); } };
+  all('');
+  const walk = (id) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({ id, path: st.nodePath(id), keys: (d.byNode.get(id) || []).filter(srcOk).sort(myOrder) });
+    for (const k of d.kids.get(id) || []) walk(k.id);
+  };
+  const list = roots ? [...roots].filter((id) => d.alive(id)).sort((a, b) => order.indexOf(a) - order.indexOf(b)) : (d.kids.get('') || []).map((n) => n.id);
+  for (const id of list) walk(id);
+  return out;
+}
+
+// 한 섹션 안에서 문제 순서를 다시 매긴다. keys를 beforeKey 앞(없으면 맨 끝)에 놓는다. 다른 섹션에서 온 문제는 섹션도 바꾼다.
+async function placeIn(node, keys, beforeKey = null) {
+  const moved = new Set(keys);
+  const cur = (D().byNode.get(node) || []).filter((k) => !moved.has(k)).sort(myOrder);
+  let i = beforeKey ? cur.indexOf(beforeKey) : -1;
+  if (i < 0) i = cur.length;
+  cur.splice(i, 0, ...keys);
+  const sets = [];
+  cur.forEach((k, j) => {
+    const set = {};
+    if (rec(k).so !== j + 1) set.so = j + 1;
+    if (moved.has(k) && nodeOf(k) !== node) set.node = node;
+    if (moved.has(k) && (rec(k).dp || rec(k).inc)) { set.dp = null; set.inc = 0; }
+    if (Object.keys(set).length) sets.push(['q', k, set]);
+  });
+  if (sets.length) await st.op(...sets);
+}
+
+// 끌어서 줄 옮기기(표의 줄, 노트의 블럭 공용). rowSel에 맞는 줄 위·아래 절반으로 앞/뒤를 정한다.
+function dragList(handle, row, rowSel, onDrop) {
+  handle.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    handle.setPointerCapture(ev.pointerId);
+    const box = row.closest('.sh-body');
+    let target = null;
+    const clear = () => box.querySelectorAll('.drop-before,.drop-after').forEach((e) => e.classList.remove('drop-before', 'drop-after'));
+    row.classList.add('dragging');
+    const move = (e) => {
+      const r = box.getBoundingClientRect();
+      if (e.clientY < r.top + 60) box.scrollTop -= 14; else if (e.clientY > r.bottom - 50) box.scrollTop += 14;
+      const x = Math.min(Math.max(e.clientX, r.left + 24), r.right - 24);
+      const el = document.elementFromPoint(x, e.clientY)?.closest?.(rowSel);
+      clear();
+      target = null;
+      if (!el || el === row || !box.contains(el)) return;
+      const b = el.getBoundingClientRect();
+      const where = el.dataset.node ? 'after' : (e.clientY - b.top) / b.height < 0.5 ? 'before' : 'after';
+      el.classList.add(`drop-${where}`);
+      target = { el, where };
+    };
+    const up = () => {
+      handle.removeEventListener('pointermove', move); handle.removeEventListener('pointerup', up); handle.removeEventListener('pointercancel', up);
+      clear();
+      row.classList.remove('dragging');
+      if (target) act(() => onDrop(target.el, target.where));
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', up);
+  });
+}
+
+function sheetModeSeg() {
+  const set = (m) => act(async () => { await leaveField(); SH.mode = m; SHS.rows.clear(); renderMain(); });
+  return h('div', { class: 'seg sh-seg', role: 'group', 'aria-label': '분류표 보기 방식' },
+    h('button', { class: SH.mode !== 'mine' ? 'on' : '', onclick: () => set('book') }, '단행본 순서 (분류 입력)'),
+    h('button', { class: SH.mode === 'mine' ? 'on' : '', onclick: () => set('mine') }, '내 분류 순서 (순서 조정)'));
+}
+
+function specialSel(k) {
+  return h('select', { class: 'sh-sel', 'aria-label': '특수', title: '특수: 0 억지, 0? 억지일 수도, 1 궁금증 남음', onchange: (ev) => act(() => st.op(['q', k, { special: ev.target.value }])) },
+    [['', '특수'], ['0', '0'], ['0?', '0?'], ['1', '1']].map(([v, t]) => h('option', { value: v, selected: (rec(k).special || '') === v }, t)));
+}
+function okSel(k) {
+  const la = lastAttempt(k);
+  const okNow = la ? st.attemptOk(la, Q(k)) : null;
+  return h('select', { class: 'sh-sel', 'aria-label': '정합', title: '정합: 1 맞음, 0 틀림', onchange: (ev) => act(async () => {
+    const v = ev.target.value;
+    if (v === '') { if (S.ent.a.get(`as-${k}`)) await st.op(['a', `as-${k}`, { del: 1 }]); }
+    else await st.op(['a', `as-${k}`, { q: k, ok: Number(v), ans: '', at: Date.now(), src: 'sheet', del: 0 }]);
+    renderSide();
+  }) }, [['', '정합'], ['1', '1'], ['0', '0']].map(([v, t]) => h('option', { value: v, selected: okNow == null ? v === '' : String(Number(okNow)) === v }, t)));
+}
+function openQuestion(k) {
+  return act(async () => {
+    const node = nodeOf(k);
+    U.view = 'list'; U.book = true; U.cur = null; U.filter = 'all';
+    if (node) { U.ctx = { t: 'sel' }; if (!U.sel.some((id) => subtreeIds(id).includes(node))) U.sel = [node]; for (const a of ancestors(node)) U.open.add(a); }
+    else U.ctx = { t: 'uw', path: uwPath(Q(k)) };
+    U.cap = Math.max(200, groupsFor(U.ctx).flatMap((g) => g.keys).indexOf(k) + 50);
+    render(); selectQ(k);
+    requestAnimationFrame(() => $(`#main .qcard[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'start' }));
+  });
+}
+
+// 다른 섹션으로 옮길 때: 분야와 Sub를 다시 확인(입력)받은 뒤 옮긴다.
+function askPath(keys, names, note) {
+  return new Promise((res) => {
+    let closed = false;
+    const fin = (v) => { if (!closed) { closed = true; close(); res(v); } };
+    const pi = pathInputs(names, null);
+    const ok = () => {
+      const v = trimTail(fillUp(pi.read()));
+      if (!v.length) { toast('분야를 적으세요.'); return; }
+      if (hasGap(v)) { pi.set(v); toast('윗단계가 비어 있습니다. 분야부터 차례로 채우세요.'); return; }
+      fin(v);
+    };
+    const close = modal('다른 섹션으로 옮기기', h('div', { class: 'askpath' },
+      h('p', null, `${keys.length === 1 ? `${Q(keys[0]).src} ${Q(keys[0]).id}` : `${keys.length}문항`}의 분류가 아래처럼 바뀝니다. 맞으면 "이 분류로 옮기기"를 누르고, 다르면 칸을 고치세요.`),
+      h('div', { class: 'sh-row askpath-row' }, pi.box),
+      h('p', { class: 'hint' }, note || '')), [
+      h('button', { onclick: () => fin(null) }, '취소'),
+      h('button', { class: 'primary', onclick: ok }, '이 분류로 옮기기')]);
+    const wrap = pi.box.closest('.modal-wrap');
+    if (wrap) wrap.addEventListener('click', (ev) => { if (ev.target === wrap) fin(null); });
+  });
+}
+
+// keys를 target 섹션의 beforeKey 앞으로 옮긴다. 섹션이 바뀌는 문제가 있으면 분류를 다시 확인받는다.
+async function moveRows(keys, node, beforeKey) {
+  if (keys.every((k) => nodeOf(k) === node)) { await placeIn(node, keys, beforeKey); return true; }
+  const names = await askPath(keys, st.nodePath(node), '칸을 고쳐 다른 섹션을 적으면 그 섹션의 맨 끝으로 갑니다. 없는 이름을 적으면 새 섹션이 만들어집니다.');
+  if (!names) return false;
+  const r = await applyPath([], names);
+  await placeIn(r.node, keys, r.node === node ? beforeKey : null);
+  toast(`${keys.length}문항을 "${st.nodePath(r.node).join(' › ')}"(으)로 옮겼습니다.`);
+  return true;
+}
+
+async function moveSection(id, dir) {
+  const x = S.ent.n.get(id);
+  const sib = (D().kids.get(x.parent || '') || []).map((n) => n.id);
+  const i = sib.indexOf(id), j = i + dir;
+  if (j < 0 || j >= sib.length) { toast(dir < 0 ? '같은 단계에서 이미 맨 위입니다.' : '같은 단계에서 이미 맨 아래입니다.'); return; }
+  sib.splice(i, 1); sib.splice(j, 0, id);
+  const sets = [];
+  sib.forEach((sid, n) => { if (S.ent.n.get(sid).ord !== n + 1) sets.push(['n', sid, { ord: n + 1 }]); });
+  if (sets.length) await st.op(...sets);
+  renderSide(); renderMain();
+}
+
+function orderView() {
+  const d = D();
+  const tops = d.kids.get('') || [];
+  if (SH.top && !d.alive(SH.top)) SH.top = '';
+  const secs = sections(SH.top ? [SH.top] : null).filter((x) => x.keys.length);
+  const total = secs.reduce((n, x) => n + x.keys.length, 0);
+  const after = () => { renderTop(); renderSide(); renderMain(); };
+  const rows = [];
+  let n = 0, prev = [];
+  for (const sec of secs) {
+    if (n >= SH.olimit) break;
+    // 윗줄과 같은 윗단계는 흐리게 적어, 스캔본 표처럼 어디서 갈라지는지 보이게 한다.
+    let common = 0;
+    while (common < sec.path.length - 1 && common < prev.length && prev[common] === sec.path[common]) common++;
+    prev = sec.path;
+    rows.push(h('div', { class: 'sh-group or-group', 'data-node': sec.id },
+      h('span', { class: 'or-path' }, sec.path.map((name, i) => [i ? h('span', { class: 'or-sep' }, ' › ') : null, h('span', { class: i < common ? 'or-dim' : '' }, name)])),
+      h('span', { class: 'count' }, ` ${sec.keys.length}문항`),
+      h('button', { class: 'ghost or-mv', title: '이 섹션을 같은 단계에서 위로', 'aria-label': `${sec.path.join(' › ')} 섹션 위로`, onclick: () => act(() => moveSection(sec.id, -1)) }, '섹션 ▲'),
+      h('button', { class: 'ghost or-mv', title: '이 섹션을 같은 단계에서 아래로', 'aria-label': `${sec.path.join(' › ')} 섹션 아래로`, onclick: () => act(() => moveSection(sec.id, 1)) }, '섹션 ▼')));
+    sec.keys.forEach((k, idx) => {
+      if (n++ >= SH.olimit) return;
+      const q = Q(k);
+      const on = SHS.rows.has(k);
+      const step = (dir) => act(async () => {
+        const j = idx + dir;
+        if (j < 0 || j >= sec.keys.length) { toast(`이 섹션의 맨 ${dir < 0 ? '위' : '아래'}입니다. 다른 섹션으로 보내려면 줄을 끌어다 놓거나 분야·Sub 칸을 고치세요.`, 6000); return; }
+        const rest = sec.keys.filter((x) => x !== k);
+        await placeIn(sec.id, [k], rest[j] || null);
+        renderMain(); renderTop();
+      });
+      const pi = pathInputs(sec.path, (names) => act(async () => {
+        names = trimTail(names);
+        if (!names.length) { if (!(await ask('미분류로 돌리기', `${q.src} ${q.id}의 분류를 모두 지워 미분류로 돌릴까요?`, '미분류로'))) { pi.set(sec.path); return; } await putRow(k, []); after(); return; }
+        if (hasGap(names)) { pi.set(sec.path); toast('윗단계가 비어 있습니다. 분야부터 차례로 채우세요. (아직 못 정한 문제는 "단행본 순서" 표에서 녹색 영역으로 표시합니다.)', 7000); return; }
+        const r = await applyPath([], names);
+        if (r.node !== sec.id) { await placeIn(r.node, [k], null); toast(`"${st.nodePath(r.node).join(' › ')}"의 맨 끝으로 옮겼습니다.`); }
+        after();
+      }));
+      const handle = h('button', { class: 'ghost handle or-h', title: '끌어서 순서 바꾸기', 'aria-label': `${q.id} 끌어서 옮기기` }, '≡');
+      const p = uwPath(q);
+      const row = h('div', { class: `sh-row or-row ${on ? 'sel' : ''}`, 'data-key': k },
+        handle,
+        h('button', { class: 'ghost or-step', title: '한 줄 위로', 'aria-label': `${q.id} 한 줄 위로`, onclick: () => step(-1) }, '▲'),
+        h('button', { class: 'ghost or-step', title: '한 줄 아래로', 'aria-label': `${q.id} 한 줄 아래로`, onclick: () => step(1) }, '▼'),
+        h('button', { class: 'ghost or-src', title: `${p.join(' › ')} ${q.item}번${rec(k).loc ? ` · 위치 ${rec(k).loc}` : ''} (누르면 문제 열기)`, onclick: () => openQuestion(k) }, `${p[3]} · ${q.item}`),
+        h('button', { class: 'sh-id ghost', title: '줄 고르기 (고른 줄은 함께 끌려 옵니다)', 'aria-pressed': String(on), onclick: () => { SHS.rows.has(k) ? SHS.rows.delete(k) : SHS.rows.add(k); renderMain(); } }, `${q.id}`),
+        pi.box, specialSel(k), okSel(k), memoCell(k));
+      dragList(handle, row, '.or-row[data-key], .or-group[data-node]', async (el, where) => {
+        const shown = secs.flatMap((x) => x.keys);
+        const keys = SHS.rows.has(k) ? shown.filter((x) => SHS.rows.has(x)) : [k];
+        let node, before;
+        if (el.dataset.node) { node = el.dataset.node; before = (D().byNode.get(node) || []).filter((x) => !keys.includes(x)).sort(myOrder)[0] || null; }
+        else {
+          const tk = el.dataset.key;
+          if (keys.includes(tk)) return;
+          node = nodeOf(tk);
+          const rest = (D().byNode.get(node) || []).filter((x) => !keys.includes(x)).sort(myOrder);
+          before = rest[rest.indexOf(tk) + (where === 'after' ? 1 : 0)] || null;
+        }
+        if (await moveRows(keys, node, before)) SHS.rows.clear();
+        after();
+      });
+      rows.push(row);
+    });
+  }
+  const keysAll = allKeys();
+  return h('div', { class: 'shv orv' },
+    h('datalist', { id: 'sh-dl' }),
+    h('div', { class: 'list-head' },
+      h('h2', null, '분류표', h('span', { class: 'count' }, ` 분류된 ${keysAll.filter((k) => nodeOf(k)).length}문항 (내 분류 순서)`)),
+      sheetModeSeg(),
+      h('div', { class: 'sh-filters' },
+        h('label', { class: 'sh-pick' }, '분야', h('select', { 'aria-label': '분야', onchange: (ev) => { SH.top = ev.target.value; SH.olimit = 300; renderMain(); } },
+          h('option', { value: '' }, '전체'), tops.map((t) => h('option', { value: t.id, selected: SH.top === t.id }, t.name)))),
+        h('span', { class: 'count' }, `${total}문항`),
+        SHS.rows.size ? h('button', { class: 'chip', onclick: () => { SHS.rows.clear(); renderMain(); } }, `${SHS.rows.size}줄 고름 · 선택 해제`) : null,
+        h('span', { class: 'hint' }, '≡를 끌거나 ▲▼로 줄을 옮기면 3분할 화면과 메모 모음의 순서도 함께 바뀝니다. 다른 섹션으로 옮길 때는 분류를 다시 확인합니다.'))),
+    h('div', { class: 'sh-body' },
+      h('div', { class: 'sh-row sh-headrow or-row' }, h('span', { class: 'or-h' }), h('span', { class: 'or-step' }), h('span', { class: 'or-step' }), h('span', { class: 'or-src' }, 'Ch. · No.'), h('span', { class: 'sh-id' }, 'Q_ID'),
+        h('span', { class: 'sh-path' }, LEVELS.map((l) => h('span', { class: 'sh-in' }, l))), h('span', { class: 'sh-sel' }, '특수'), h('span', { class: 'sh-sel' }, '정합'), h('span', { class: 'sh-memo' }, 'Memo')),
+      rows,
+      !total ? h('p', { class: 'hint pad' }, '아직 분류된 문제가 없습니다. "단행본 순서 (분류 입력)"에서 먼저 분류하세요.') : null,
+      total > SH.olimit ? h('button', { class: 'more', onclick: () => { SH.olimit += 300; renderMain(); } }, `다음 300문항 더 보기 (남은 ${total - SH.olimit}문항)`) : null));
+}
+
+// ---- 메모 모음 ----
+const M = { tab: 'col', scope: null, pick: new Set(), note: '', limit: 150 };
+const liveNotes = () => [...S.ent.t.values()].filter((t) => !t.del && t.name != null).sort((a, b) => (a.ord || 0) - (b.ord || 0) || natural(a.id, b.id));
+const noteBlocks = (id) => [...S.ent.b.values()].filter((b) => b.note === id && !b.del).sort((a, b) => (a.ord || 0) - (b.ord || 0) || natural(a.id, b.id));
+const newId = (p) => `${p}${S.dev}${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
+const hasMemo = (k) => { const m = rec(k).memo || ''; return !!m && (isRich(m) ? /<img|inkblk/.test(m) || !!memoToText(m).trim() : !!m.trim()); };
+
+function memoBody(memo, urls) {
+  const text = h('div', { class: 'memo-text' });
+  text.innerHTML = memoToHtml(memo || '');
+  hydrate(text, urls);
+  return text;
+}
+// 메모 고치는 창. 저장을 누르거나 창 밖을 누르면 저장한다.
+function editMemo(title, memo, owner, onSave) {
+  const ed = richEditor({ html: memoToHtml(memo || ''), placeholder: '여기에 적습니다. 펜슬로 쓰면 글자로 바뀝니다.', owner, urls: U.urls, label: title });
+  const save = () => act(async () => { const v = ed.isEmpty() ? '' : ed.value(); close(); await onSave(v); });
+  const close = modal(title, h('div', { class: 'memo-modal' }, ed.el), [
+    h('button', { onclick: () => close() }, '취소'),
+    h('button', { class: 'primary', onclick: save }, '저장')]);
+  const wrap = ed.el.closest('.modal-wrap');
+  if (wrap) wrap.addEventListener('click', (ev) => { if (ev.target === wrap) { ev.stopPropagation(); save(); } }, true);
+  requestAnimationFrame(() => ed.focus());
+}
+function memoTabs() {
+  const set = (t) => act(async () => { await leaveField(); M.tab = t; renderMain(); });
+  return h('div', { class: 'seg sh-seg', role: 'group', 'aria-label': '메모 모음 보기' },
+    h('button', { class: M.tab !== 'note' ? 'on' : '', onclick: () => set('col') }, '메모만 모아보기'),
+    h('button', { class: M.tab === 'note' ? 'on' : '', onclick: () => set('note') }, `이론 노트 ${liveNotes().length || ''}`));
+}
+
+async function toNote(keys) {
+  if (!keys.length) { toast('뺄 메모가 없습니다.'); return; }
+  const notes = liveNotes();
+  let id = notes.length ? await sheet(`메모 ${keys.length}개를 어느 이론 노트로 뺄까요?`, [...notes.map((t) => ({ id: t.id, label: `${t.name} (지금 ${noteBlocks(t.id).length}블럭)` })), { id: '+', label: '+ 새 이론 노트 만들기' }]) : '+';
+  if (!id) return;
+  const sets = [];
+  if (id === '+') {
+    const name = await askText('새 이론 노트 이름', '', '예: 전해질 정리');
+    if (!name) return;
+    id = newId('t');
+    sets.push(['t', id, { name, ord: notes.reduce((m, t) => Math.max(m, t.ord || 0), 0) + 1, del: 0 }]);
+  }
+  const cur = noteBlocks(id);
+  const had = new Set(cur.filter((b) => b.kind === 'q').map((b) => b.q));
+  let ord = cur.reduce((m, b) => Math.max(m, b.ord || 0), 0);
+  const add = keys.filter((k) => !had.has(k));
+  add.forEach((k, i) => sets.push(['b', `${newId('b')}${i}`, { note: id, kind: 'q', q: k, ord: ++ord, del: 0 }]));
+  if (sets.length) await st.op(...sets);
+  M.pick.clear(); M.note = id; M.tab = 'note';
+  toast(`${add.length}블럭을 "${S.ent.t.get(id).name}"에 넣었습니다.${keys.length - add.length ? ` 이미 들어 있던 ${keys.length - add.length}개는 건너뛰었습니다.` : ''}`, 5000);
+  renderTop(); renderMain();
+}
+
+function collectView() {
+  const d = D();
+  const tops = d.kids.get('') || [];
+  const selIds = U.sel.filter((id) => d.alive(id));
+  if (M.scope == null) M.scope = selIds.length ? 'sel' : 'all';
+  if (M.scope === 'sel' && !selIds.length) M.scope = 'all';
+  if (M.scope !== 'sel' && M.scope !== 'all' && !d.alive(M.scope)) M.scope = 'all';
+  const secs = sections(M.scope === 'all' ? null : M.scope === 'sel' ? selIds : [M.scope]).map((x) => ({ ...x, keys: x.keys.filter(hasMemo) })).filter((x) => x.keys.length);
+  const keys = secs.flatMap((x) => x.keys);
+  for (const k of [...M.pick]) if (!keys.includes(k)) M.pick.delete(k);
+  const btn = h('button', { class: 'primary mm-out', onclick: () => act(() => toNote(M.pick.size ? keys.filter((k) => M.pick.has(k)) : keys)) });
+  const cnt = () => { btn.textContent = M.pick.size ? `메모로 빼기 (고른 ${M.pick.size}개)` : `메모로 빼기 (보이는 ${keys.length}개 모두)`; btn.disabled = !keys.length; };
+  cnt();
+  const rows = [];
+  let n = 0;
+  for (const sec of secs) {
+    if (n >= M.limit) break;
+    rows.push(h('div', { class: 'sh-group mm-group' }, sec.path.join(' › '), h('span', { class: 'count' }, ` ${sec.keys.length}`)));
+    for (const k of sec.keys) {
+      if (n++ >= M.limit) break;
+      const q = Q(k);
+      const body = h('div', { class: 'mm-body' }, memoBody(rec(k).memo, U.urls));
+      const blk = h('section', { class: `mblk ${M.pick.has(k) ? 'sel' : ''}`, 'data-key': k },
+        h('div', { class: 'mblk-head' },
+          h('label', { class: 'mm-chk' }, h('input', { type: 'checkbox', checked: M.pick.has(k), 'aria-label': `${q.id} 메모 고르기`, onchange: (ev) => { ev.target.checked ? M.pick.add(k) : M.pick.delete(k); blk.classList.toggle('sel', ev.target.checked); cnt(); } }), h('strong', null, ` ${q.src} ${q.id}`)),
+          h('span', { class: 'grow' }),
+          h('button', { class: 'ghost', onclick: () => openQuestion(k) }, '문제 보기'),
+          h('button', { class: 'ghost', onclick: () => editMemo(`${q.src} ${q.id} 메모`, rec(k).memo, `q:${k}`, async (v) => { if (v !== (rec(k).memo || '')) await st.op(['q', k, { memo: v }]); renderTop(); renderMain(); }) }, '고치기')),
+        body);
+      rows.push(blk);
+    }
+  }
+  return h('div', { class: 'shv mmv' },
+    h('div', { class: 'list-head' },
+      h('h2', null, '메모 모음', h('span', { class: 'count' }, ` 메모 ${keys.length}개`)),
+      memoTabs(),
+      h('div', { class: 'sh-filters' },
+        h('label', { class: 'sh-pick' }, '범위', h('select', { 'aria-label': '범위', onchange: (ev) => { M.scope = ev.target.value; M.limit = 150; M.pick.clear(); renderMain(); } },
+          h('option', { value: 'all', selected: M.scope === 'all' }, '전체'),
+          selIds.length ? h('option', { value: 'sel', selected: M.scope === 'sel' }, `왼쪽에서 고른 섹션 (${selIds.length})`) : null,
+          tops.map((t) => h('option', { value: t.id, selected: M.scope === t.id }, t.name)))),
+        h('button', { class: 'chip', onclick: () => { const all = keys.length && keys.every((k) => M.pick.has(k)); all ? M.pick.clear() : keys.forEach((k) => M.pick.add(k)); renderMain(); } }, keys.length && keys.every((k) => M.pick.has(k)) ? '모두 해제' : '모두 고르기'),
+        btn,
+        h('span', { class: 'hint' }, '분류표(내 분류 순서)와 같은 순서로 나옵니다.'))),
+    h('div', { class: 'sh-body mm-list' },
+      rows,
+      !keys.length ? h('p', { class: 'hint pad' }, '이 범위에는 메모가 적힌 문제가 없습니다.') : null,
+      keys.length > M.limit ? h('button', { class: 'more', onclick: () => { M.limit += 150; renderMain(); } }, `다음 150개 더 보기 (남은 ${keys.length - M.limit}개)`) : null));
+}
+
+// ---- 이론 노트 ----
+// 블럭 종류: q = 문제 메모를 그대로 비추는 블럭(원본을 고치면 여기도 바뀐다), c = 노트에만 있는 글.
+async function addComment(note, beforeId) {
+  editMemo('노트에 글 넣기', '', `t:${note}`, async (v) => {
+    if (!v) return;
+    const list = noteBlocks(note).map((b) => b.id);
+    const id = newId('b');
+    let i = beforeId ? list.indexOf(beforeId) : -1;
+    if (i < 0) i = list.length;
+    list.splice(i, 0, id);
+    const sets = [['b', id, { note, kind: 'c', memo: v, ord: i + 1, del: 0 }]];
+    list.forEach((bid, j) => { if (bid !== id && S.ent.b.get(bid).ord !== j + 1) sets.push(['b', bid, { ord: j + 1 }]); });
+    await st.op(...sets);
+    renderTop(); renderMain();
+  });
+}
+async function orderBlocks(note, ids, beforeId) {
+  const list = noteBlocks(note).map((b) => b.id).filter((x) => !ids.includes(x));
+  let i = beforeId ? list.indexOf(beforeId) : -1;
+  if (i < 0) i = list.length;
+  list.splice(i, 0, ...ids);
+  const sets = [];
+  list.forEach((bid, j) => { if (S.ent.b.get(bid).ord !== j + 1) sets.push(['b', bid, { ord: j + 1 }]); });
+  if (sets.length) await st.op(...sets);
+}
+
+function noteView() {
+  const notes = liveNotes();
+  if (!notes.some((t) => t.id === M.note)) M.note = notes[0]?.id || '';
+  const note = M.note ? S.ent.t.get(M.note) : null;
+  const blocks = note ? noteBlocks(note.id) : [];
+  const again = () => { renderTop(); renderMain(); };
+  const newNote = () => act(async () => {
+    const name = await askText('새 이론 노트 이름', '', '예: 전해질 정리');
+    if (!name) return;
+    const id = newId('t');
+    await st.op(['t', id, { name, ord: notes.reduce((m, t) => Math.max(m, t.ord || 0), 0) + 1, del: 0 }]);
+    M.note = id; again();
+  });
+  const ins = (beforeId) => h('button', { class: 'nb-ins ghost', title: '여기에 글 넣기', onclick: () => addComment(note.id, beforeId) }, '＋ 여기에 글 넣기');
+  const rows = [];
+  blocks.forEach((b, idx) => {
+    const isQ = b.kind === 'q';
+    const q = isQ ? Q(b.q) : null;
+    const memo = isQ ? rec(b.q).memo || '' : b.memo || '';
+    const handle = h('button', { class: 'ghost handle', title: '끌어서 순서 바꾸기', 'aria-label': '블럭 끌어서 옮기기' }, '≡');
+    const step = (dir) => act(async () => {
+      const j = idx + dir;
+      if (j < 0 || j >= blocks.length) return;
+      const rest = blocks.map((x) => x.id).filter((x) => x !== b.id);
+      await orderBlocks(note.id, [b.id], rest[j] || null);
+      again();
+    });
+    const edit = () => {
+      if (isQ) editMemo(`${q ? `${q.src} ${q.id}` : b.q} 메모 (문제의 원래 메모도 함께 바뀝니다)`, memo, `q:${b.q}`, async (v) => { if (v !== memo) await st.op(['q', b.q, { memo: v }]); again(); });
+      else editMemo('노트 글 고치기', memo, `t:${note.id}`, async (v) => { if (v !== memo) await st.op(['b', b.id, { memo: v }]); again(); });
+    };
+    const more = () => act(async () => {
+      const a = await sheet('이 블럭', [
+        { id: 'add', label: b.add ? '덧메모 고치기' : '덧메모 달기 (블럭 아래에 붙는 내 글)' },
+        isQ ? { id: 'cut', label: '원본과 떼어 노트 전용 글로 바꾸기' } : null,
+        isQ && q ? { id: 'open', label: '문제 보기' } : null,
+        S.ent.k.get(`b:${b.id}`)?.d?.length ? { id: 'ink', label: '이 블럭 위의 펜 필기 지우기' } : null,
+        { id: 'del', label: '노트에서 빼기', danger: true }].filter(Boolean));
+      if (a === 'add') editMemo('덧메모', b.add || '', `t:${note.id}`, async (v) => { if (v !== (b.add || '')) await st.op(['b', b.id, { add: v }]); again(); });
+      else if (a === 'cut') { if (await ask('원본과 떼기', '이 블럭을 지금 내용 그대로 노트 전용 글로 바꿉니다. 이후에는 문제 메모를 고쳐도 이 블럭은 바뀌지 않고, 이 블럭을 고쳐도 문제 메모는 그대로입니다.', '떼기')) { await st.op(['b', b.id, { kind: 'c', memo }]); again(); } }
+      else if (a === 'open') openQuestion(b.q);
+      else if (a === 'ink') { await st.op(['k', `b:${b.id}`, { d: [] }]); again(); }
+      else if (a === 'del') { await st.op(['b', b.id, { del: 1 }]); toast(isQ ? '노트에서 뺐습니다. 문제의 메모는 그대로 있습니다.' : '노트에서 뺐습니다.'); again(); }
+    });
+    const body = h('div', { class: 'nb-body' },
+      memo ? memoBody(memo, U.urls) : h('p', { class: 'hint' }, isQ ? '이 문제의 메모가 지금은 비어 있습니다.' : '(빈 글)'),
+      b.add ? h('div', { class: 'nb-add' }, memoBody(b.add, U.urls)) : null);
+    const blk = h('section', { class: `nblk ${isQ ? 'nb-q' : 'nb-c'}`, 'data-b': b.id },
+      h('div', { class: 'mblk-head' }, handle,
+        h('button', { class: 'ghost or-step', title: '위로', 'aria-label': '블럭 위로', onclick: () => step(-1) }, '▲'),
+        h('button', { class: 'ghost or-step', title: '아래로', 'aria-label': '블럭 아래로', onclick: () => step(1) }, '▼'),
+        isQ ? h('strong', null, q ? `${q.src} ${q.id}` : `${b.q}`) : h('strong', { class: 'nb-mine' }, '내 글'),
+        isQ && nodeOf(b.q) ? h('span', { class: 'count nb-where' }, st.nodePath(nodeOf(b.q)).join(' › ')) : null,
+        h('span', { class: 'grow' }),
+        h('button', { class: 'ghost', onclick: edit }, '고치기'),
+        h('button', { class: 'ghost', 'aria-label': '블럭 더 보기', onclick: more }, '⋯')),
+      body);
+    attachInk(body, `b:${b.id}`);
+    dragList(handle, blk, '.nblk[data-b]', async (el, where) => {
+      const rest = blocks.map((x) => x.id).filter((x) => x !== b.id);
+      await orderBlocks(note.id, [b.id], rest[rest.indexOf(el.dataset.b) + (where === 'after' ? 1 : 0)] || null);
+      again();
+    });
+    rows.push(ins(b.id), blk);
+  });
+  return h('div', { class: 'shv mmv ntv' },
+    h('div', { class: 'list-head' },
+      h('h2', null, '메모 모음', h('span', { class: 'count' }, note ? ` ${note.name} · ${blocks.length}블럭` : '')),
+      memoTabs(),
+      h('div', { class: 'sh-filters' },
+        notes.map((t) => h('button', { class: `chip ${t.id === M.note ? 'on' : ''}`, onclick: () => { M.note = t.id; renderMain(); } }, t.name)),
+        h('button', { class: 'chip', onclick: newNote }, '+ 새 노트'),
+        note ? h('button', { class: 'chip', onclick: () => act(async () => { const name = await askText('노트 이름 바꾸기', note.name); if (name && name !== note.name) { await st.op(['t', note.id, { name }]); again(); } }) }, '이름 바꾸기') : null,
+        note ? h('button', { class: 'chip', onclick: () => act(async () => { if (!(await ask('노트 지우기', `"${note.name}" 노트를 지울까요? 문제에 적힌 메모는 그대로 남고, 이 노트에만 적은 글과 순서는 사라집니다.`, '지우기'))) return; await st.op(['t', note.id, { del: 1 }]); M.note = ''; again(); }) }, '노트 지우기') : null),
+      note ? h('p', { class: 'hint' }, '≡를 끌거나 ▲▼로 블럭 순서를 바꿉니다. 위쪽 펜 도구를 켜면 블럭 위에 겹쳐서 필기할 수 있습니다. 문제 메모 블럭은 원본과 이어져 있어 어느 쪽에서 고쳐도 같이 바뀝니다.') : null),
+    h('div', { class: 'sh-body mm-list' },
+      !note ? h('p', { class: 'hint pad' }, '아직 이론 노트가 없습니다. "메모만 모아보기"에서 메모를 고르고 "메모로 빼기"를 누르거나, 위의 "+ 새 노트"로 빈 노트를 만드세요.') : null,
+      rows,
+      note ? ins(null) : null));
 }
 
 // ---------- 시작 ----------
@@ -1338,5 +1774,5 @@ async function boot() {
   if (S.seq - (S.meta.sentSeq || 0) > 0 && lastSafe && Date.now() - lastSafe > day) toast('마지막 백업이나 동기화 뒤 하루가 지났습니다. 설정에서 백업 파일을 저장해 두세요.', 8000);
 }
 
-window.__cq = { st, S, U, render, Tool, setTool, refreshInk };
+window.__cq = { st, S, U, render, Tool, setTool, refreshInk, sections, groupsFor, M, SH };
 boot().catch((e) => { console.error(e); document.body.append(h('p', { class: 'hint pad' }, `앱을 시작하지 못했습니다: ${e.message || e}`)); });

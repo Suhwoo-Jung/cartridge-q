@@ -155,6 +155,7 @@ export async function importSheet(rows, src = 'UW') {
     const set = { sh, special, unsure, loc: r.location || '', so: Number(r.row) || 0 };
     if (old.dp || old.inc) { set.dp = null; set.inc = 0; }
     if (parent) { set.node = parent; assigned++; }
+    if (old.node && /^ns/.test(old.node) && old.node !== parent) stale.add(old.node);
     if (r.memo) { set.memo = r.memo; memos++; }
     sets.push(['q', key, set]);
     if (r.correct === '1' || r.correct === '0') { sets.push(['a', `as-${key}`, { q: key, ok: Number(r.correct), at: 0, src: 'sheet', del: 0 }]); results++; }

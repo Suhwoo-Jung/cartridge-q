@@ -6,7 +6,7 @@ let db;
 export const S = {
   dev: '', seq: 0, clock: 0,
   ops: new Map(),
-  ent: { n: new Map(), q: new Map(), a: new Map(), s: new Map(), x: new Map(), p: new Map(), k: new Map() },
+  ent: { n: new Map(), q: new Map(), a: new Map(), s: new Map(), x: new Map(), p: new Map(), k: new Map(), t: new Map(), b: new Map() },
   conflicts: [],
   questions: new Map(),
   meta: {},

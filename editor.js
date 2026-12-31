@@ -101,9 +101,38 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     ev.target.value = '';
   } });
   // 지정한 글자(또는 커서)가 시작하는 가로 위치에 맞춰, 그 줄 바로 아래에 새 줄을 만든다.
+  // 커서가 있는 줄(맨 바깥 블럭)
+  const curBlock = () => {
+    const sel = document.getSelection();
+    if (!sel.rangeCount || !area.contains(sel.anchorNode)) return null;
+    let b = sel.anchorNode;
+    if (b === area) b = area.childNodes[Math.max(0, sel.anchorOffset - 1)] || null;
+    while (b && b.parentNode !== area) b = b.parentNode;
+    return b && b.nodeType === 1 ? b : null;
+  };
+  const detailOn = () => { const b = curBlock(); return !!(b && b.style.paddingLeft); };
+  const lightDetail = () => { const on = detailOn(); detailBtn.classList.toggle('on', on); detailBtn.setAttribute('aria-pressed', String(on)); };
+  // 불이 켜진 상태에서 누르면 끈다: 빈 줄이면 그 줄을, 글이 있으면 그 아래 새 줄을 맨 왼쪽에서 시작하게 한다.
+  const detailOff = () => {
+    const b = curBlock();
+    const sel = document.getSelection();
+    let line = b;
+    if (b.textContent.replace(/\u200b/g, '').trim() || b.querySelector('img,.inkblk')) {
+      line = document.createElement('div');
+      line.append(document.createElement('br'));
+      b.after(line);
+    } else b.style.paddingLeft = '';
+    if (!line.getAttribute('style')) line.removeAttribute('style');
+    const c = document.createRange(); c.setStart(line, 0); c.collapse(true);
+    sel.removeAllRanges(); sel.addRange(c); area.focus();
+    line.scrollIntoView({ block: 'nearest' });
+    area.dispatchEvent(new Event('input', { bubbles: true }));
+    lightDetail();
+  };
   const detail = () => {
     const sel = document.getSelection();
     if (!sel.rangeCount || !area.contains(sel.anchorNode)) { area.focus(); return; }
+    if (sel.isCollapsed && detailOn()) { detailOff(); return; }
     const r = sel.getRangeAt(0).cloneRange();
     let rect = r.getClientRects()[0];
     if (!rect) { const m = document.createElement('span'); m.textContent = '\u200b'; r.insertNode(m); rect = m.getBoundingClientRect(); m.remove(); area.normalize(); }
@@ -128,7 +157,9 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     sel.removeAllRanges(); sel.addRange(c); area.focus();
     line.scrollIntoView({ block: 'nearest' });
     area.dispatchEvent(new Event('input', { bubbles: true }));
+    lightDetail();
   };
+  const detailBtn = btn('아래 디테일', '지정한 글자 바로 아래 줄에 맞춰 적기. 불이 켜져 있을 때 다시 누르면 맨 왼쪽부터 적습니다.', detail);
   const bar = h('div', { class: 'ed-bar', role: 'toolbar', 'aria-label': '메모 도구' },
     SYMBOLS.map((s) => btn(s, `${s} 넣기`, () => cmd('insertText', s === '•' || s === '↳' ? `${s} ` : s))),
     h('span', { class: 'ed-gap' }),
@@ -141,7 +172,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
       if (blk && blk.nodeType === 1 && blk.style.paddingLeft && !(n.nodeType === 3 && o > 0 && n.data[o - 1] === '\t')) { blk.style.paddingLeft = ''; return; }
       if (n.nodeType === 3 && o > 0 && n.data[o - 1] === '\t') { s.modify('extend', 'backward', 'character'); document.execCommand('delete'); }
     }),
-    btn('아래 디테일', '지정한 글자 바로 아래 줄에 맞춰 적기', detail),
+    detailBtn,
     btn('굵게', '굵게', () => cmd('bold'), 'b'),
     btn('밑줄', '밑줄', () => cmd('underline'), 'u'),
     btn('초록', '초록 글자', () => cmd('foreColor', '#1a7f37'), 'green'),
@@ -153,6 +184,9 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     fileInput);
   area.addEventListener('keydown', (ev) => { if (ev.key === 'Tab') { ev.preventDefault(); document.execCommand('insertText', false, '\t'); } });
   area.addEventListener('paste', (ev) => { ev.preventDefault(); document.execCommand('insertText', false, (ev.clipboardData || window.clipboardData).getData('text/plain')); });
+  const onSel = () => { if (!area.isConnected) { if (seen) document.removeEventListener('selectionchange', onSel); return; } seen = true; lightDetail(); };
+  let seen = false;
+  document.addEventListener('selectionchange', onSel);
   const el = h('div', { class: 'editor' }, bar, area);
   return {
     el, area,
