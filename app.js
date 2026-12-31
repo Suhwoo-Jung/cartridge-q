@@ -1637,15 +1637,15 @@ function collectView() {
 
 // ---- 이론 노트 ----
 // 블럭 종류: q = 문제 메모를 그대로 비추는 블럭(원본을 고치면 여기도 바뀐다), c = 노트에만 있는 글.
-async function addComment(note, beforeId) {
-  editMemo('노트에 글 넣기', '', `t:${note}`, async (v) => {
+async function addComment(note, beforeId, side = 'right') {
+  editMemo(side === 'left' ? '왼쪽 열에 글 넣기' : '오른쪽 열에 글 넣기', '', `t:${note}`, async (v) => {
     if (!v) return;
     const list = noteBlocks(note).map((b) => b.id);
     const id = newId('b');
     let i = beforeId ? list.indexOf(beforeId) : -1;
     if (i < 0) i = list.length;
     list.splice(i, 0, id);
-    const sets = [['b', id, { note, kind: 'c', memo: v, ord: i + 1, del: 0 }]];
+    const sets = [['b', id, side === 'left' ? { note, kind: 'c', memo: '', left: v, ord: i + 1, del: 0 } : { note, kind: 'c', memo: v, ord: i + 1, del: 0 }]];
     list.forEach((bid, j) => { if (bid !== id && S.ent.b.get(bid).ord !== j + 1) sets.push(['b', bid, { ord: j + 1 }]); });
     await st.op(...sets);
     renderTop(); renderMain();
@@ -1674,7 +1674,9 @@ function noteView() {
     await st.op(['t', id, { name, ord: notes.reduce((m, t) => Math.max(m, t.ord || 0), 0) + 1, del: 0 }]);
     M.note = id; again();
   });
-  const ins = (beforeId) => h('button', { class: 'nb-ins ghost', title: '여기에 글 넣기', onclick: () => addComment(note.id, beforeId) }, '＋ 여기에 글 넣기');
+  const ins = (beforeId) => h('div', { class: 'nb-insrow' },
+    h('button', { class: 'nb-ins ghost', title: '여기에 새 줄을 만들고 왼쪽 열에 글 넣기', onclick: () => addComment(note.id, beforeId, 'left') }, '＋ 여기 왼쪽에 글 넣기'),
+    h('button', { class: 'nb-ins ghost', title: '여기에 새 줄을 만들고 오른쪽 열에 글 넣기', onclick: () => addComment(note.id, beforeId, 'right') }, '＋ 여기 오른쪽에 글 넣기'));
   const rows = [];
   blocks.forEach((b, idx) => {
     const isQ = b.kind === 'q';
@@ -1706,13 +1708,13 @@ function noteView() {
     });
     // 노트에서만 지운다. 문제에 적힌 원래 메모(분류표, 3분할 화면)는 건드리지 않는다.
     const drop = () => act(async () => {
-      if (!isQ && !(await ask('블럭 삭제', '이 글은 이 노트에만 있어서, 지우면 내용도 사라집니다. 지울까요?', '삭제'))) return;
+      if ((!isQ || b.left) && !(await ask('블럭 삭제', isQ ? '이 줄의 왼쪽 열에 적은 글도 함께 사라집니다. 문제의 원래 메모는 남습니다. 지울까요?' : '이 글은 이 노트에만 있어서, 지우면 내용도 사라집니다. 지울까요?', '삭제'))) return;
       await st.op(['b', b.id, { del: 1 }]);
       toast(isQ ? '이 노트에서만 지웠습니다. 문제의 원래 메모는 그대로 있습니다.' : '블럭을 지웠습니다.', 5000);
       again();
     });
     const body = h('div', { class: 'nb-body' },
-      memo ? memoBody(memo, U.urls) : h('p', { class: 'hint' }, isQ ? '이 문제의 메모가 지금은 비어 있습니다.' : '(빈 글)'),
+      memo ? memoBody(memo, U.urls) : isQ ? h('p', { class: 'hint' }, '이 문제의 메모가 지금은 비어 있습니다.') : h('button', { class: 'nb-ins ghost', onclick: () => edit() }, '＋ 오른쪽에 글 넣기'),
       b.add ? h('div', { class: 'nb-add' }, memoBody(b.add, U.urls)) : null);
     const blk = h('section', { class: `nblk ${isQ ? 'nb-q' : 'nb-c'}`, 'data-b': b.id },
       h('div', { class: 'mblk-head' }, handle,
@@ -1731,7 +1733,14 @@ function noteView() {
       await orderBlocks(note.id, [b.id], rest[rest.indexOf(el.dataset.b) + (where === 'after' ? 1 : 0)] || null);
       again();
     });
-    rows.push(ins(b.id), blk);
+    // 왼쪽 칸: 이 블럭에 대응하는 다른 자료의 내용. 같은 줄에 묶여 있어 높이가 함께 맞춰진다.
+    const editLeft = () => editMemo('왼쪽 열 글', b.left || '', `t:${note.id}`, async (v) => { if (v !== (b.left || '')) await st.op(['b', b.id, { left: v }]); again(); });
+    const leftBody = h('div', { class: 'nb-body' }, b.left ? memoBody(b.left, U.urls) : h('button', { class: 'nb-ins ghost nb-leftadd', onclick: editLeft }, '＋ 글 넣기'));
+    const left = h('section', { class: `nleft ${b.left ? '' : 'empty'}` },
+      b.left ? h('div', { class: 'mblk-head' }, h('span', { class: 'count' }, '다른 자료'), h('span', { class: 'grow' }), h('button', { class: 'ghost', onclick: editLeft }, '고치기')) : null,
+      leftBody);
+    if (b.left) attachInk(leftBody, `bl:${b.id}`);
+    rows.push(ins(b.id), h('div', { class: 'nrow' }, left, blk));
   });
   return h('div', { class: 'shv mmv ntv' },
     h('div', { class: 'list-head' },
@@ -1742,8 +1751,8 @@ function noteView() {
         h('button', { class: 'chip', onclick: newNote }, '+ 새 노트'),
         note ? h('button', { class: 'chip', onclick: () => act(async () => { const name = await askText('노트 이름 바꾸기', note.name); if (name && name !== note.name) { await st.op(['t', note.id, { name }]); again(); } }) }, '이름 바꾸기') : null,
         note ? h('button', { class: 'chip', onclick: () => act(async () => { if (!(await ask('노트 지우기', `"${note.name}" 노트를 지울까요? 문제에 적힌 메모는 그대로 남고, 이 노트에만 적은 글과 순서는 사라집니다.`, '지우기'))) return; await st.op(['t', note.id, { del: 1 }]); M.note = ''; again(); }) }, '노트 지우기') : null),
-      note ? h('p', { class: 'hint' }, '≡를 끌거나 ▲▼로 블럭 순서를 바꿉니다. 위쪽 펜 도구를 켜면 블럭 위에 겹쳐서 필기할 수 있습니다. 문제 메모 블럭은 원본과 이어져 있어 어느 쪽에서 고쳐도 같이 바뀝니다.') : null),
-    h('div', { class: 'sh-body mm-list' },
+      note ? h('p', { class: 'hint' }, '오른쪽 열은 문제 메모 블럭, 왼쪽 열은 다른 자료에서 모은 내용을 적는 칸입니다. 좌우는 한 줄로 묶여 높이가 함께 맞춰집니다. ≡를 끌거나 ▲▼로 줄 순서를 바꿉니다. 위쪽 펜 도구를 켜면 블럭 위에 겹쳐서 필기할 수 있습니다. 문제 메모 블럭은 원본과 이어져 있어 어느 쪽에서 고쳐도 같이 바뀝니다.') : null),
+    h('div', { class: 'sh-body mm-list nt-list' },
       !note ? h('p', { class: 'hint pad' }, '아직 이론 노트가 없습니다. "메모만 모아보기"에서 메모를 고르고 "메모로 빼기"를 누르거나, 위의 "+ 새 노트"로 빈 노트를 만드세요.') : null,
       rows,
       note ? ins(null) : null));
