@@ -54,6 +54,10 @@ export function sanitize(html) {
       if (/^\d+(\.\d+)?em$/.test(pad)) css.push(`padding-left:${pad}`);
       const iw = el.tagName === 'IMG' ? el.style.width : '';
       if (/^\d+(\.\d+)?%$/.test(iw)) css.push(`width:${iw}`);
+      if (el.tagName === 'TD' || el.tagName === 'TH') {
+        if (/^\d+(\.\d+)?%$/.test(el.style.width)) css.push(`width:${el.style.width}`);
+        if (/^\d+(\.\d+)?em$/.test(el.style.height)) css.push(`height:${el.style.height}`);
+      }
       if (css.length) keep.style = css.join(';');
       for (const a of [...el.attributes]) el.removeAttribute(a.name);
       for (const k in keep) el.setAttribute(k, keep[k]);
@@ -230,16 +234,68 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     table.scrollIntoView({ block: 'nearest' });
     changed();
   };
+  // 열 너비(%)는 그 열의 모든 칸에, 행 높이(em)는 그 행의 모든 칸에 적어 둔다. 행·열을 넣고 빼도 유지된다.
+  const colWidths = (table) => { const first = table.rows[0]; if (!first || ![...first.cells].some((c) => c.style.width)) return null; const tw = table.getBoundingClientRect().width || 1; return [...first.cells].map((c) => (c.getBoundingClientRect().width / tw) * 100); };
+  const setWidths = (table, w) => { const sum = w.reduce((a, b) => a + b, 0) || 1; for (const r of table.rows) [...r.cells].forEach((c, i) => { if (w[i] != null) c.style.width = `${Math.round((w[i] / sum) * 1000) / 10}%`; }); };
+  let tg = null; // { col, row } 손잡이
+  // 다른 곳을 누른 뒤에는 손잡이 자리를 다시 본다(창이 닫혔으면 치운다).
+  const tblLater = (ev) => { if (tg && ev.target !== tg.col && ev.target !== tg.row) setTimeout(tblPlace, 200); };
+  const tblPlace = () => {
+    const cell = area.isConnected ? cellOf() : null;
+    if (!cell) { tg?.col.remove(); tg?.row.remove(); tg = null; document.removeEventListener('pointerdown', tblLater, true); return; }
+    if (!tg) {
+      tg = { col: h('div', { class: 'tbl-grip col', title: '끌어서 열 너비 바꾸기' }), row: h('div', { class: 'tbl-grip row', title: '끌어서 행 높이 바꾸기' }) };
+      document.body.append(tg.col, tg.row);
+      document.addEventListener('pointerdown', tblLater, true);
+      const dragger = (el, start) => el.addEventListener('pointerdown', (ev) => {
+        ev.preventDefault();
+        const c0 = tg.cell;
+        if (!c0 || !c0.isConnected) return;
+        el.setPointerCapture(ev.pointerId);
+        const step = start(c0, ev);
+        if (!step) return;
+        let raf = 0, last = ev;
+        const apply = () => { raf = 0; step(last); tblPlace(); };
+        const move = (e) => { last = e; if (!raf) raf = requestAnimationFrame(apply); };
+        const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); changed(); };
+        el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      });
+      // 세로선: 이 칸과 옆 칸의 경계를 옮긴다(두 열의 합은 그대로). 마지막 열에서는 왼쪽 경계를 옮긴다.
+      dragger(tg.col, (c0) => {
+        const table = c0.closest('table'), tr = c0.parentNode, n = tr.cells.length;
+        if (n < 2) return null;
+        const a = c0.cellIndex < n - 1 ? c0.cellIndex : c0.cellIndex - 1;
+        const tw = table.getBoundingClientRect().width || 1;
+        const w = [...table.rows[0].cells].map((c) => (c.getBoundingClientRect().width / tw) * 100);
+        const left = table.rows[0].cells[a].getBoundingClientRect().left, pair = w[a] + w[a + 1], min = Math.min(6, pair / 2);
+        return (e) => { const wa = Math.max(min, Math.min(pair - min, ((e.clientX - left) / tw) * 100)); w[a] = wa; w[a + 1] = pair - wa; setWidths(table, w); };
+      });
+      // 가로선: 이 행의 높이(내용이 더 길면 내용에 맞춰 늘어난다).
+      dragger(tg.row, (c0, ev0) => {
+        const tr = c0.parentNode, fs = parseFloat(getComputedStyle(area).fontSize) || 15;
+        const h0 = tr.getBoundingClientRect().height, y0 = ev0.clientY;
+        return (e) => { const em = Math.max(1.6, Math.min(60, (h0 + e.clientY - y0) / fs)); for (const c of tr.cells) c.style.height = `${Math.round(em * 10) / 10}em`; };
+      });
+    }
+    tg.cell = cell;
+    const r = cell.getBoundingClientRect(), a = area.getBoundingClientRect();
+    const n = cell.parentNode.cells.length, lastCol = cell.cellIndex === n - 1;
+    const x = lastCol ? r.left : r.right, cy = Math.max(r.top, a.top) + (Math.min(r.bottom, a.bottom) - Math.max(r.top, a.top)) / 2;
+    tg.col.hidden = n < 2 || r.bottom < a.top + 6 || r.top > a.bottom - 6;
+    tg.col.style.left = `${x - 7}px`; tg.col.style.top = `${cy - 17}px`;
+    tg.row.hidden = r.bottom < a.top + 4 || r.bottom > a.bottom + 8;
+    tg.row.style.left = `${r.left + r.width / 2 - 17}px`; tg.row.style.top = `${r.bottom - 7}px`;
+  };
   const tableOp = (what) => {
     const cell = cellOf();
     if (!cell) return;
     const tr = cell.parentNode, table = tr.closest('table'), ci = cell.cellIndex;
     const rows = [...table.rows];
     let go = cell;
-    if (what === 'row+') { const n = document.createElement('tr'); for (let i = 0; i < tr.cells.length; i++) n.append(newCell()); tr.after(n); go = n.cells[Math.min(ci, n.cells.length - 1)]; }
-    else if (what === 'col+') { for (const r of rows) { const c = r.cells[Math.min(ci, r.cells.length - 1)]; c ? c.after(newCell()) : r.append(newCell()); } go = tr.cells[ci + 1]; }
+    if (what === 'row+') { const n = document.createElement('tr'); for (let i = 0; i < tr.cells.length; i++) { const c = newCell(); if (tr.cells[i].style.width) c.style.width = tr.cells[i].style.width; n.append(c); } tr.after(n); go = n.cells[Math.min(ci, n.cells.length - 1)]; }
+    else if (what === 'col+') { const w = colWidths(table); for (const r of rows) { const c = r.cells[Math.min(ci, r.cells.length - 1)]; const n = newCell(); if (r.cells[0]?.style.height) n.style.height = r.cells[0].style.height; c ? c.after(n) : r.append(n); } if (w) { w.splice(ci, 1, w[ci] / 2, w[ci] / 2); setWidths(table, w); } go = tr.cells[ci + 1]; }
     else if (what === 'row-') { if (rows.length < 2) { tableOp('del'); return; } go = (rows[tr.rowIndex + 1] || rows[tr.rowIndex - 1]).cells[0]; tr.remove(); }
-    else if (what === 'col-') { if (tr.cells.length < 2) { tableOp('del'); return; } for (const r of rows) r.cells[ci]?.remove(); go = tr.cells[Math.max(0, ci - 1)]; }
+    else if (what === 'col-') { if (tr.cells.length < 2) { tableOp('del'); return; } const w = colWidths(table); for (const r of rows) r.cells[ci]?.remove(); if (w) { w.splice(ci, 1); setWidths(table, w); } go = tr.cells[Math.max(0, ci - 1)]; }
     else if (what === 'del') { const next = table.nextSibling || table.previousSibling; table.remove(); go = null; if (next) { const c = document.createRange(); c.selectNodeContents(next); c.collapse(true); const sel = document.getSelection(); sel.removeAllRanges(); sel.addRange(c); } area.focus(); }
     if (go) caretIn(go);
     changed();
@@ -313,8 +369,9 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     inBtn, btn('위로', '한 줄 위로 옮기기', () => imgStep(-1)), btn('아래로', '한 줄 아래로 옮기기', () => imgStep(1)),
     btn('이미지 지우기', '메모에서 이 이미지 지우기', () => { if (!selImg) return; const x = selImg; pickImg(null); x.remove(); changed(); }));
   area.addEventListener('click', (ev) => { pickImg(ev.target.tagName === 'IMG' ? ev.target : null); });
-  area.addEventListener('scroll', () => { if (selImg) place(); });
-  area.addEventListener('input', () => { if (selImg) requestAnimationFrame(place); });
+  area.addEventListener('scroll', () => { if (selImg) place(); if (tg) tblPlace(); });
+  area.addEventListener('input', () => { if (selImg) requestAnimationFrame(place); if (tg) requestAnimationFrame(tblPlace); });
+  area.addEventListener('blur', () => setTimeout(() => { if (tg && (!area.isConnected || !area.contains(document.activeElement))) tblPlace(); }, 150));
   // 고른 이미지를 끌면 줄 사이로 옮긴다.
   area.addEventListener('pointerdown', (ev) => {
     const img = ev.target;
@@ -375,7 +432,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     area.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   });
   const tblBtn = btn('표', '표 넣기 (2×2로 시작, 표 안에서 행·열을 늘립니다)', insertTable);
-  const lightTable = () => { const inT = !!cellOf(); tblBar.hidden = !inT; tblBtn.disabled = inT; };
+  const lightTable = () => { const inT = !!cellOf(); tblBar.hidden = !inT; tblBtn.disabled = inT; tblPlace(); };
   const detailBtn = btn('아래 디테일', '지정한 글자 바로 아래 줄에 맞춰 적기. 불이 켜져 있을 때 다시 누르면 맨 왼쪽부터 적습니다.', detail);
   const bar = h('div', { class: 'ed-bar', role: 'toolbar', 'aria-label': '메모 도구' },
     SYMBOLS.map((s) => btn(s, `${s} 넣기`, () => cmd('insertText', s === '•' || s === '↳' ? `${s} ` : s))),
@@ -413,7 +470,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
     caretIn(cells[i]);
   });
   area.addEventListener('paste', (ev) => { ev.preventDefault(); document.execCommand('insertText', false, (ev.clipboardData || window.clipboardData).getData('text/plain')); });
-  const onSel = () => { if (!area.isConnected) { if (seen) { document.removeEventListener('selectionchange', onSel); pickImg(null); } return; } seen = true; lightDetail(); lightTable(); if (selImg && !selImg.isConnected) pickImg(null); };
+  const onSel = () => { if (!area.isConnected) { if (seen) { document.removeEventListener('selectionchange', onSel); pickImg(null); tblPlace(); } return; } seen = true; lightDetail(); lightTable(); if (selImg && !selImg.isConnected) pickImg(null); };
   let seen = false;
   document.addEventListener('selectionchange', onSel);
   padTables();
@@ -422,7 +479,7 @@ export function richEditor({ html = '', placeholder = '', owner = '', urls = nul
   return {
     el, area, insertBlock,
     isEmpty: () => !area.textContent.trim() && !area.querySelector('img,.inkblk'),
-    close: () => pickImg(null),
+    close: () => { pickImg(null); tg?.col.remove(); tg?.row.remove(); tg = null; document.removeEventListener('pointerdown', tblLater, true); },
     value: () => {
       const clone = area.cloneNode(true);
       clone.querySelectorAll('img[data-ph], img[data-qi]').forEach((i) => i.removeAttribute('src'));

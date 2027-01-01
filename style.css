@@ -299,3 +299,7 @@ button.sh-no { min-height: 32px; padding: 0 2px; }
 .imgink[data-in] { display: inline-block; vertical-align: middle; margin: 2px 3px; }
 .memo-text .imgink > img { display: block; margin: 0; max-width: 100%; } .memo-text .imgink.w > img { width: 100% !important; }
 .img-marker.v { width: 4px; }
+/* 표의 열 너비·행 높이 손잡이 */
+.tbl-grip { position: fixed; z-index: 54; background: var(--accent); border: 2px solid #fff; border-radius: 7px; box-shadow: 0 1px 4px rgba(0,0,0,.35); touch-action: none; }
+.tbl-grip.col { width: 14px; height: 34px; cursor: col-resize; } .tbl-grip.row { width: 34px; height: 14px; cursor: row-resize; }
+.tbl-grip[hidden] { display: none; }
