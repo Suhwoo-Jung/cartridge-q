@@ -1325,7 +1325,7 @@ function sheetView() {
     const okNow = la ? st.attemptOk(la, q) : null;
     const open = () => act(async () => { U.view = 'list'; U.ctx = { t: 'uw', path: p }; U.book = true; U.cur = null; render(); selectQ(k); requestAnimationFrame(() => $(`#main .qcard[data-key="${CSS.escape(k)}"]`)?.scrollIntoView({ block: 'start' })); });
     const row = h('div', { class: `sh-row ${on ? 'sel' : ''}` },
-      h('button', { class: 'sh-no ghost', title: '이 문제 열기', 'aria-label': `${q.item}번 문제 열기`, onclick: open }, `${q.item}`),
+      h('button', { class: 'sh-no ghost', title: '이 문제의 문제·해설 보기', 'aria-label': `${q.item}번 문제 보기`, onclick: () => peekQuestion(k, scope.slice(0, SH.limit)) }, `${q.item}`),
       h('button', { class: 'sh-id ghost', title: '줄 고르기', 'aria-pressed': String(on), onclick: () => { SHS.rows.has(k) ? SHS.rows.delete(k) : SHS.rows.add(k); row.classList.toggle('sel', SHS.rows.has(k)); const c = $('#main .sh-selcount'); if (c) { c.textContent = SHS.rows.size ? `${SHS.rows.size}줄 고름 · 선택 해제` : ''; c.hidden = !SHS.rows.size; } } }, `${q.id}`),
       mark,
       h('button', { class: 'sh-up ghost', title: '윗줄과 같은 분류', 'aria-label': '윗줄과 같은 분류', onclick: () => { const src = row.previousElementSibling && row.previousElementSibling._path; if (!src || !src[0]) { toast('윗줄에 분류가 없습니다.'); return; } pi.set(src); act(async () => { await putRow(k, src); row._path = rowNames(k); pi.set(row._path); paint(); renderTop(); renderSide(); refreshWarn(); }); } }, '〃'),
@@ -1475,6 +1475,61 @@ function openQuestion(k) {
   });
 }
 
+// 분류표에서 한 문제만 띄워 보는 창: 왼쪽 문제, 오른쪽 해설과 메모. 분류 칸도 함께 있어 보면서 바로 분류할 수 있다.
+function peekQuestion(k0, list) {
+  let k = k0, dirty = false;
+  const box = h('div', { class: 'peek' });
+  const title = h('strong', null, '');
+  const urls = [];
+  const free = () => { for (const u of urls.splice(0)) URL.revokeObjectURL(u); };
+  const shut = () => { free(); wrap.remove(); acHide(); renderTop(); renderSide(); renderMain(); };
+  const draw = () => {
+    free();
+    const q = Q(k), i = list.indexOf(k);
+    const p = uwPath(q);
+    title.textContent = `${q.src} ${q.id}`;
+    const keyAns = st.answerKey(q);
+    const figs = (q.explanation_figs || []).filter((im) => !im.same_as_question_fig);
+    const pi = pathInputs(rowNames(k), (names) => act(async () => {
+      const r0 = await putRow(k, names);
+      pi.set(rowNames(k));
+      if (r0 === 'gap') toast('윗단계가 비어 있습니다. 채우거나, 분류표에서 ⚠를 눌러 녹색 영역으로 표시하세요.', 6000);
+    }));
+    const memoBox = h('div', { class: 'peek-memo' });
+    const drawMemo = () => {
+      const memo = rec(k).memo || '';
+      memoBox.replaceChildren(
+        h('div', { class: 'memo-head' }, h('strong', null, '문제 메모'), h('button', { class: 'ghost', onclick: () => editMemo(`${q.src} ${q.id} 메모`, rec(k).memo, `q:${k}`, async (v) => { if (v !== (rec(k).memo || '')) await st.op(['q', k, { memo: v }]); drawMemo(); }) }, memo ? '고치기' : '메모 적기')),
+        memo ? memoBody(memo, urls) : h('p', { class: 'hint' }, '아직 메모가 없습니다.'));
+    };
+    drawMemo();
+    const step = (d) => h('button', { disabled: i + d < 0 || i + d >= list.length || i < 0, onclick: () => act(async () => { await leaveField(); document.activeElement?.blur?.(); k = list[i + d]; draw(); }) }, d < 0 ? '◀ 윗줄' : '아랫줄 ▶');
+    box.replaceChildren(
+      h('div', { class: 'peek-bar' },
+        h('span', { class: 'count' }, `${p.slice(1).join(' › ')} · ${q.item}번`), h('span', { class: 'grow' }),
+        step(-1), step(1),
+        h('button', { onclick: () => { shut(); openQuestion(k); } }, '3분할 화면에서 열기')),
+      h('div', { class: 'sh-row peek-path' }, pi.box, specialSel(k), okSel(k)),
+      h('div', { class: 'peek-cols' },
+        h('section', { class: 'peek-col' },
+          h('div', { class: 'pane-title' }, h('strong', null, '문제')),
+          h('div', { class: 'shots' }, q.question.map((im) => imgWrap(q, im, `문제 ${q.id}`, urls, false)), (q.question_figs || []).map((im) => imgWrap(q, im, `문제 ${q.id}의 그림`, urls, false)),
+            !q.question.length ? h('p', { class: 'hint' }, '이 문제는 문제 화면이 캡처되지 않았습니다.') : null)),
+        h('section', { class: 'peek-col' },
+          h('div', { class: 'pane-title' }, h('strong', null, '해설'), h('span', { class: 'answer' }, keyAns ? `정답 ${keyAns}` : '정답 미확인')),
+          h('div', { class: 'shots' }, (q.explanation || []).map((im) => imgWrap(q, im, `해설 ${q.id}`, urls, false)), figs.map((im) => imgWrap(q, im, `해설 ${q.id}의 그림`, urls, false)),
+            !(q.explanation || []).length ? h('p', { class: 'hint' }, '이 문제는 해설 화면이 캡처되지 않았습니다.') : null),
+          memoBox)));
+    for (const c of box.querySelectorAll('.peek-col')) c.scrollTop = 0;
+  };
+  const wrap = h('div', { class: 'modal-wrap peek-wrap', onclick: (ev) => { if (ev.target === wrap) shut(); } },
+    h('div', { class: 'modal peek-modal', role: 'dialog', 'aria-label': '문제 보기' },
+      h('div', { class: 'modal-head' }, title, h('button', { class: 'primary', onclick: () => shut() }, '닫기')),
+      box));
+  $('#modal-root').append(wrap);
+  draw();
+}
+
 // 다른 섹션으로 옮길 때: 분야와 Sub를 다시 확인(입력)받은 뒤 옮긴다.
 function askPath(keys, names, note) {
   return new Promise((res) => {
@@ -1566,7 +1621,7 @@ function orderView() {
         handle,
         h('button', { class: 'ghost or-step', title: '한 줄 위로', 'aria-label': `${q.id} 한 줄 위로`, onclick: () => step(-1) }, '▲'),
         h('button', { class: 'ghost or-step', title: '한 줄 아래로', 'aria-label': `${q.id} 한 줄 아래로`, onclick: () => step(1) }, '▼'),
-        h('button', { class: 'ghost or-src', title: `${p.join(' › ')} ${q.item}번${rec(k).loc ? ` · 위치 ${rec(k).loc}` : ''} (누르면 문제 열기)`, onclick: () => openQuestion(k) }, `${p[3]} · ${q.item}`),
+        h('button', { class: 'ghost or-src', title: `${p.join(' › ')} ${q.item}번${rec(k).loc ? ` · 위치 ${rec(k).loc}` : ''} (누르면 문제·해설 보기)`, onclick: () => peekQuestion(k, secs.flatMap((x) => x.keys)) }, `${p[3]} · ${q.item}`),
         h('button', { class: 'sh-id ghost', title: '줄 고르기 (고른 줄은 함께 끌려 옵니다)', 'aria-pressed': String(on), onclick: () => { SHS.rows.has(k) ? SHS.rows.delete(k) : SHS.rows.add(k); renderMain(); } }, `${q.id}`),
         pi.box, specialSel(k), okSel(k), memoCell(k));
       dragList(handle, row, '.or-row[data-key], .or-group[data-node]', async (el, where) => {
